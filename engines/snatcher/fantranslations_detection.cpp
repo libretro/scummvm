@@ -45,6 +45,7 @@ void FanTranslationHandlerDetection::updateDataTable(uint32 addr, const uint8 *d
 	tmp.chop(tmp.size() - tt - 1);
 
 	if (mode == kCollect) {
+		int alphaNumCnt = 0;
 		for (uint i = 0; i < tmp.size(); ++i) {
 			uint8 c = tmp[i];
 			if (c < 32 || c > 127) {
@@ -53,11 +54,19 @@ void FanTranslationHandlerDetection::updateDataTable(uint32 addr, const uint8 *d
 			} else if (c == '\"') {
 				tmp.replace(i, 1, "\\\"");
 				i++;
+			} else {
+				// Count the number of alphanumeric characters in the string to check if there are any at all.
+				// If there are only control chars, we don't want to add the string to the translation table.
+				alphaNumCnt++;
 			}
 		}
+		if (!alphaNumCnt || tmp.empty())
+			return;
 	}
 
 	assert(table);
+	assert(file >= 0 && file < 100);
+
 	if (!table[file])
 		table[file] = new PerFileTranslateableData();
 
@@ -72,8 +81,6 @@ void FanTranslationHandlerDetection::updateDataTable(uint32 addr, const uint8 *d
 		if (addr < *i) {
 			d.addressTable.insert(i, addr);
 			d.stringTable.insert(j, tmp);
-			if (file == -1)
-				debug("0x%06x=\"%s\"", addr, tmp.c_str());
 			addr = 0;
 			break;
 		}
@@ -82,8 +89,6 @@ void FanTranslationHandlerDetection::updateDataTable(uint32 addr, const uint8 *d
 	if (addr != 0) {
 		d.addressTable.push_back(addr);
 		d.stringTable.push_back(tmp);
-		if (file == -1)
-			debug("0x%06x=\"%s\"", addr, tmp.c_str());
 	}
 }
 
@@ -114,22 +119,22 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 	Common::Path fileName = Common::Path("snatcher_translations.dat");
 	Common::File file;
 	if (!file.open(fileName)) {
-
 		// Some lower level magic for the detection/metaengine phase where the normal file search hasn't been initiated yet.
 		const char *keys[] = {"path", "extrapath"};
 		for (int i = 0; i < ARRAYSIZE(keys); ++i) {
 			if (ConfMan.hasKey(keys[i])) {
 				Common::Path filePath(ConfMan.getPath(keys[i]));
 				Common::FSList list;
-				Common::FSNode(filePath).getChildren(list, Common::FSNode::kListFilesOnly);
-				for (Common::FSList::const_iterator it = list.begin(); it != list.end(); ++it) {
-					if (it->getName().equalsIgnoreCase(fileName.toString())) {
-						file.open(*it);
-						break;
+				if (Common::FSNode(filePath).getChildren(list, Common::FSNode::kListFilesOnly)) {
+					for (Common::FSList::const_iterator it = list.begin(); it != list.end(); ++it) {
+						if (it->getName().equalsIgnoreCase(fileName.toString())) {
+							file.open(*it);
+							break;
+						}
 					}
+					if (file.isOpen())
+						break;
 				}
-				if (file.isOpen())
-					break;
 			}
 		}
 
@@ -173,8 +178,11 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 
 	if (fileNumber != -1 && fileOffsetList != nullptr && (uint)fileNumber < 100) {
 		uint32 offs = fileOffsetList[fileNumber];
-		if (offs == 0)	// Many module files do not actually contain any text.
+		if (offs == 0) {	// Many module files do not actually contain any text.
+			delete[] buff;
+			file.close();
 			return;
+		}
 		file.seek(offs);
 		bytesLeft -= offs;
 		fileNo = fileNumber;
@@ -230,7 +238,7 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 				if (parseText) {
 					if (currentLine.lastChar() != '\xFF')
 						currentLine += '\xFF';
-					if ((mode == kCollect || fileNumber != -1) && table != nullptr)
+					if (((mode == kCollect && (lang == Common::UNK_LANG) == isDefault) || fileNumber != -1) && table != nullptr)
 						updateDataTable(addr, reinterpret_cast<const uint8*>(currentLine.c_str()), table, mode, currentLine.size(), fileNo);
 					addr = 0;
 					parseText = false;
@@ -244,7 +252,7 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 				continue;
 			}
 			leftPos = false;
-			if (*p == ';') {
+			if (*p == ';' && !parseText) {
 				skipLine = true;
 				++p;
 				continue;
@@ -253,7 +261,7 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 				++p;
 				continue;
 			}
-			if (*p == '[') {
+			if (*p == '[' && !parseText) {
 				if (++parseTag == 1) {
 					platformStr.clear();
 					languageStr.clear();
@@ -278,7 +286,7 @@ void FanTranslationHandlerDetection::parseTranslations(Common::Platform platform
 				++p;
 				continue;
 			}
-			if (*p == ']') {
+			if (*p == ']' && !parseText) {
 				if (--parseTag == 0) {
 					if (!versionStr.empty()) {
 						int version = versionStr.asUint64();

@@ -121,7 +121,10 @@ class PlaybackFile {
 		kSaveRecordTag = MKTAG('R','S','A','V'),
 		kSaveRecordNameTag = MKTAG('S','N','A','M'),
 		kSaveRecordBufferTag = MKTAG('S','B','U','F'),
-		kMD5Tag = MKTAG('M','D','5',' ')
+		kMD5Tag = MKTAG('M','D','5',' '),
+		kScreenshotCommandTag = MKTAG('S','H','O','T'),
+		kOverlayScreenshotCommandTag = MKTAG('O','S','H','T'),
+		kModalCommandTag = MKTAG('M','O','D','L')
 	};
 	struct ChunkHeader {
 		FileTag id;

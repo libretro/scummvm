@@ -27,8 +27,8 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{0, 599, 5, {301, 302}, {0, 3}, {-100, 599}, 7}, // 1: Path.
-	{402, 374, 1, {303, 304}, {0, 3}, {637, 237}, 5}, // 2: House.
+	{0, 599, 5, {301, 302}, {0, 3}, {-100, 599}, 7, false, false, true}, // 1: Path.
+	{402, 374, 1, {303, 304}, {0, 3}, {637, 237}, 5, false, false, true}, // 2: House.
 	{491, 495, 3, {305, 306}, {0, 0}, {715, 540}}, // 3: Well.
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
 	{0, 0, 0, {309, 310}, {0, 0}, {323, 544}} // 5: Skull.
@@ -54,7 +54,16 @@ Scene8130::Scene8130(RunawayAudio &audio, RunawayInventory &inventory, const Run
 	RunawayRoomScene(audio, inventory, strings, game), _oscar(false, 6) {}
 
 bool Scene8130::loadCustomResources() {
-	return _oscarAnimation.load(_archive, 6, 106) && _departureAnimation.load(_archive, 7, 40);
+	if (!_oscarAnimation.load(_archive, 6, 106) || !_departureAnimation.load(_archive, 7, 40)) {
+		return false;
+	}
+	// Reuse the badge from the first departure frame at the idle sprite's scale.
+	const Graphics::PixelFormat format(2, 5, 6, 5, 0, 11, 5, 0, 0);
+	Graphics::ManagedSurface badge(14, 13, format);
+	_departureAnimation.draw(badge, 0, 403, -254);
+	_sheriffBadge.create(8, 7, format);
+	_sheriffBadge.blitFrom(badge, badge.getBounds(), _sheriffBadge.getBounds());
+	return true;
 }
 
 bool Scene8130::applyCustomBackgroundPatches() {
@@ -78,7 +87,9 @@ void Scene8130::runCustomEntrySequence() {
 	switch (_entryScene) {
 	case 8131: // Return from Mama Dorita's doorway.
 		_position = Common::Point(402, 374);
-		_walkPath.reset(_position);
+		_facing = 5;
+		_walkPath.reset(_position, 5);
+		_actor.setFrame(_facing, 5);
 		walkTo(Common::Point(401, 375), 5);
 		break;
 	case 8132: // See Oscar off on his mission to confront the gangsters.
@@ -104,7 +115,8 @@ void Scene8130::resumeAmbientAudio(bool entering) {
 void Scene8130::advanceCustomGameplayLoop(uint32 delta) {
 	updateFinaleOutdoorAudio(20);
 	if (!_finale.oscarAway && !_departing) {
-		_oscar.update(_now, _random, _audio);
+		// Keep the badge unobstructed while Oscar waits for the rifle.
+		_oscar.update(_now, _random, _audio, !_finale.oscarNeedsRifle);
 	}
 }
 
@@ -133,7 +145,17 @@ bool Scene8130::updateCustomSequence() {
 
 void Scene8130::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) {
 	if (!_finale.oscarAway && !_departing) {
-		_oscarAnimation.draw(viewport, _oscar.frame(false, 0), _camera.x, -_camera.y);
+		const uint frame = _oscar.frame(false, 0);
+		_oscarAnimation.draw(viewport, frame, _camera.x, -_camera.y);
+		if (_finale.oscarNeedsRifle) {
+			int badgeX = 456;
+			if (frame >= 76 && frame <= 94) {
+				--badgeX;
+			} else if (frame >= 101 && frame <= 104) {
+				++badgeX;
+			}
+			viewport.blitFrom(_sheriffBadge, Common::Point(badgeX - _camera.x, 215 - _camera.y));
+		}
 	}
 }
 

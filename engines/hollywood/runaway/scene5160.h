@@ -32,6 +32,7 @@ public:
 	Scene5160(RunawayAudio &audio, RunawayInventory &inventory, const RunawayStrings &strings, RunawayGameType game);
 
 private:
+	bool usesAlternateActor() const override { return false; }
 	bool loadCustomResources() override;
 	bool applyCustomBackgroundPatches() override;
 	void applyCustomHotspotState() override;
@@ -41,6 +42,7 @@ private:
 	ActionResult dispatchCustomSceneAction(uint16 action) override;
 	void runCustomEntrySequence() override;
 	void advanceCustomGameplayLoop(uint32 delta) override;
+	void handleAnimationFrameHook() override;
 	void startCarlaConversation();
 	void handleCustomDialogueChoice(byte effect) override;
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;

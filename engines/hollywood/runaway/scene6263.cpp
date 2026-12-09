@@ -28,7 +28,7 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{252, 492, 0, {301, 302}, {0, 1}, {233, 165}, 5}, // 1: Window.
+	{252, 492, 0, {301, 302}, {0, 1}, {233, 165}, 5, false, false, true}, // 1: Window.
 	{223, 483, 1, {303, 304}, {0, 0}, {300, 443}}, // 2: Boiler.
 	{287, 505, 1, {305, 306}, {0, 1}, {340, 448}}, // 3: Lever.
 	{287, 505, 1, {307, 308}, {0, 1}, {340, 448}}, // 4: Wheel.
@@ -198,7 +198,10 @@ RunawayRoomScene::ActionResult Scene6263::dispatchCustomSceneAction(uint16 actio
 		if (!_town.cabExited) {
 			say(22);
 		}
-		beginRoomAnimation(302, 25, 29, nullptr, 0, true, 60);
+		if (_skippingExit)
+			leaveTownRoom(6261);
+		else
+			beginRoomAnimation(302, 25, 29, nullptr, 0, true, 60);
 		break;
 	case 1302: // Switch to the exterior view to finish climbing out of the cab.
 		_town.cabExited = 1;
@@ -225,8 +228,10 @@ RunawayRoomScene::ActionResult Scene6263::dispatchCustomSceneAction(uint16 actio
 	case 1306: // Show the steam burst outside, or explain why it did not dislodge the key.
 		if (_town.boiler == 3 && !_town.locomotiveKey) {
 			leaveTownRoom(6262);
+		} else if (_town.boiler == 3) {
+			say(26, _restoredContent ? 3 + _random.getRandomBit() : 3);
 		} else {
-			say(26, _town.boiler < 2 ? 0 : _town.boiler == 2 ? 1 : 3);
+			say(26, _town.boiler < 2 ? 0 : 1);
 		}
 		break;
 	case 307: // Identify the pressure wheel.

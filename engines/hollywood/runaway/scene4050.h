@@ -35,6 +35,7 @@ public:
 	Common::U32String actionCaption(byte id, RunawayVerb verb, byte item) const override;
 
 private:
+	bool usesAlternateActor() const override { return _game == kRunawayMuseumDemo; }
 	const char *actionCaptionVariant(byte id, bool look, byte item) const override;
 	bool loadCustomResources() override;
 	bool applyCustomBackgroundPatches() override;
@@ -43,6 +44,7 @@ private:
 	void runCustomEntrySequence() override;
 	void resumeAmbientAudio(bool entering) override;
 	void stopAmbientSpeech() override;
+	bool prepareSpeech(byte speaker) override;
 	void advanceCustomGameplayLoop(uint32 delta) override;
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;
 	void drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) override;
@@ -65,6 +67,8 @@ private:
 	byte _susanFrame = 0;
 	byte _susanWorkCycles = 0;
 	bool _susanTalking = false;
+	bool _susanPreparingReply = false;
+	bool _susanHoldingCoffee = false;
 	int8 _susanBenchFrame = -1;
 	uint32 _susanTick = 0;
 	uint32 _nextLaser = 0;

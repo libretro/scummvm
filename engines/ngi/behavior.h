@@ -30,6 +30,7 @@ class AniObject;
 class GameVar;
 class MessageQueue;
 class Scene;
+class XmlNode;
 
 struct BehaviorMove {
 	MessageQueue *_messageQueue = nullptr;
@@ -39,7 +40,13 @@ struct BehaviorMove {
 	int16 _movementId = 0;
 	int16 _queueId = 0;
 	bool _mirror = false;
+	/** +12 of CBehaviorQueue: time since the move was last tried or started */
+	uint32 _timer = 0;
 
+	bool canStart(uint32 elapsed, uint32 randomMax) const;
+	/** +24 of CBehaviorQueue (EnableMove): bit 1 of _flags, set when the queue is disabled */
+	bool isEnabled() const { return !(_flags & 1); }
+	void setEnabled(bool enabled) { if (enabled) _flags &= ~1; else _flags |= 1; }
 	BehaviorMove() = default;
 	BehaviorMove(GameVar *subvar, Scene *sc, int *delay);
 };
@@ -64,14 +71,25 @@ struct BehaviorAni {
 	Common::Array<BehaviorAnim> _behaviorAnims;
 	int16 _objectId = 0;
 	int16 _sourceSceneId = 0;
-	uint32 _elapsed = 0;
-	const BehaviorMove *_activeMove = nullptr;
+	BehaviorMove *_activeMove = nullptr;
 
 	BehaviorAni() { clear(); }
+	/** CBehaviorAni::CBehaviorAni (F49EC): the animation is found as in AddAni (F48D4) */
+	BehaviorAni(Scene *scene, const XmlNode &node);
 
 	void clear();
 	BehaviorMove &addMove(int16 staticsId);
-	bool updateIdle(uint32 elapsed);
+	bool update(uint32 elapsed, Scene *scene, bool behavered);
+	/** CBehaviorAni::CanMove (F2FC4) */
+	bool canMove(Scene *scene, bool behavered) const;
+	/** CBehaviorAni::TryStartMove (F306E) */
+	bool tryStartMove(int staticsId, const BehaviorMove &move, Scene *scene);
+	/** CBehaviorAni::IsBehavered (F2F88) */
+	bool isBehavered() const;
+	/** CBehaviorAni::ResetTimer (F2DE0), also ResetTimerForItem (F2E40) */
+	void resetTimer();
+	/** CBehaviorAni::Stop(scene, flag) (F2F08) */
+	void stop(Scene *scene, bool stopQueues);
 	void initAmbientBehavior(GameVar *var, Scene *sc);
 	void initObjectBehavior(GameVar *var, Scene *sc, AniObject *ani);
 };
@@ -85,10 +103,14 @@ struct BehaviorSound {
 	bool _loop;
 	bool _enabled;
 
+	BehaviorSound() : _soundId(0), _delay(0), _percent(0), _elapsed(0), _loop(false), _enabled(false) {}
+	/** CBehaviorSound::CBehaviorSound(scene, node) (F3850) */
+	BehaviorSound(Scene *scene, const XmlNode &node);
 	bool update(uint32 elapsed);
 };
 
 class BehaviorController : public CObject {
+	friend struct LoadDump;
 	Common::Array<BehaviorAni> _behaviors;
 	Common::Array<BehaviorSound> _sounds;
 	Common::Array<BehaviorSound> _music;
@@ -98,26 +120,42 @@ class BehaviorController : public CObject {
 
   public:
 	BehaviorController();
+	/** CBehaviorController::CBehaviorController(scene, node) (F4C0C) */
+	BehaviorController(Scene *scene, const XmlNode &node);
 	~BehaviorController() override;
 
 	void clear();
 
 	void initBehavior(Scene *scene, GameVar *var);
 
-	void update();
-	void addSound(const BehaviorSound &sound, bool music);
 	void enableAllMusic();
-	BehaviorAni &addAni(int16 objectId, int16 sceneId, int flags);
+	/** CBehaviorController::DisableAllMusic: stops the tracks and switches them off */
+	void disableAllMusic();
 	void onShow(Scene &scene);
-	bool update(uint32 elapsed);
+	bool update(uint32 elapsed = 1);
+	/** CBehaviorController::OnSetQueue (F3774) and OnStartQueue (F3564) */
+	void onSetQueue(int aniId);
+	void onStartQueue();
+	/** CBehaviorController::OnStartTalk (F3542) */
+	void onStartTalk();
+	/** CBehaviorController::IsBehaveredAni (F34E8) */
+	bool isBehaveredAni() const;
+	/** CBehaviorController::ResetTimer (F3586) */
+	void resetTimer(int id);
 	void updateBehavior(BehaviorAni &behaviorInfo, BehaviorAnim &entry);
 	void updateStaticAniBehavior(AniObject &ani, int delay, const BehaviorAnim &beh);
 
 	bool enableAni(AniObject *obj, int aniId, int quId, int flag);
+	/** CBehaviorController::EnableAni -> CBehaviorAni::EnableMove */
+	void enableMoves(AniObject *ani, int queueId, bool enable);
 
 	void enableAllQueuesForAni(AniObject *ani, int flag);
+	/** CBehaviorController::EnableAllQueuesForAni (F3664): the animation by its key */
+	void enableAllQueuesForAni(uint key, bool enable);
 
 	BehaviorMove *getAniQueue(AniObject *ani, int id1, int id2);
+	/** CBehaviorController::GetAniQueue (F362C) */
+	BehaviorMove *getAniQueue(int aniId, int queueId);
 };
 
 } // End of namespace NGI

@@ -1,0 +1,852 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+
+#include "common/debug-channels.h"
+#include "common/hash-str.h"
+
+#include "common/config-manager.h"
+#include "common/fs.h"
+#include "common/str-enc.h"
+#include "common/tokenizer.h"
+
+#include "ngi/ngi.h"
+#include "ngi/determinism.h"
+#include "ngi/gameloader.h"
+#include "ngi/gfx.h"
+#include "ngi/inventory.h"
+#include "ngi/messages.h"
+#include "ngi/motion.h"
+#include "ngi/objects.h"
+#include "ngi/scene.h"
+#include "ngi/statics.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/mobile/achievementcontroller.h"
+#include "ngi/fullpipe/mobile/achievements.h"
+#include "ngi/fullpipe/mobile/achievementscontroller.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/fpobjectbuilder.h"
+#include "ngi/fullpipe/mobile/mainmenucontroller.h"
+#include "ngi/fullpipe/mobile/sc04controller.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/debugger/testmode.h"
+
+namespace NGI {
+
+namespace {
+
+// Places for Dude (scene id, spot, x, y); spot 1 and up are near the exits
+struct Spot {
+	int sceneId;
+	int spot;
+	int x;
+	int y;
+	int cameraX; // the camera: the exit that is tested has to be on the screen
+	const char *name;
+	int item; // an inventory item that Dude gets (0: none)
+};
+
+const Spot kSpots[] = {
+	{ SC_4, 1, 1150, 476, 800, "scene 4: before the right tube", 0 },
+	{ SC_4, 2, 260, 476, 0, "scene 4: before the left tube", 0 },
+	{ SC_3, 1, 450, 440, 0, "scene 3: in front of the lift", 0 },
+	{ SC_4, 3, 1150, 476, 800, "scene 4: with the coin for the horn", ANI_INV_COIN },
+};
+
+Common::String name(int id);
+
+// movetest: movements, frames, stops, setStatic, setPosition of every animation, one MT line each
+// (docs/float-model-plan.md, stage 3; compare two builds with scripts/ngi_movetest_compare.py)
+// movetest=scale:SX,SY,ROT: a scale and a rotation on every object, logs the float top left
+bool g_moveTestScaled = false;
+float g_moveTestScaleX = 1.0f;
+float g_moveTestScaleY = 1.0f;
+float g_moveTestRotation = 0.0f;
+
+Common::String moveTestState(const AniObject *ani) {
+	if (g_moveTestScaled)
+		return Common::String::format("tlf %g,%g st %d m %d fl %02x", ani->topLeftXF(), ani->topLeftYF(), ani->_statics ? ani->_statics->_staticsId : 0, ani->_movement ? ani->_movement->_id : 0, ani->_flags);
+	const Common::Point topLeft = ani->getPosition();
+	const Common::Point center = ani->getCenter();
+	const Common::Rect bounds = ani->getBounds();
+	const int staticsId = ani->_statics ? ani->_statics->_staticsId : 0;
+	return Common::String::format("tl %d,%d pv %d,%d c %d,%d b %d,%d,%d,%d st %d m %d fl %02x", topLeft.x, topLeft.y, ani->pivotX(), ani->pivotY(), center.x, center.y,
+		bounds.left, bounds.top, bounds.right, bounds.bottom, staticsId, ani->_movement ? ani->_movement->_id : 0, ani->_flags);
+}
+
+Common::String moveTestFrame(const AniObject *ani) {
+	if (g_moveTestScaled) {
+		const Dims size = ani->_movement && ani->_movement->_curPhase ? ani->_movement->_curPhase->getDimensions() : Dims();
+		return Common::String::format("%d:%g,%g,%d,%d", ani->_movement ? ani->_movement->_curFrame : -1, ani->topLeftXF(), ani->topLeftYF(), size.x, size.y);
+	}
+	const Common::Point topLeft = ani->getPosition();
+	return Common::String::format("%d:%d,%d/%d,%d", ani->_movement ? ani->_movement->_curFrame : -1, topLeft.x, topLeft.y, ani->pivotX(), ani->pivotY());
+}
+
+// raw state changes (as the Windows code makes them), then the pivot is written
+void moveTestReset(AniObject *ani, Statics *statics, bool mirror) {
+	ani->_movement = nullptr;
+	ani->_statics = statics;
+	ani->_flags = (ani->_flags & ~(1 | 8 | 0x20)) | (mirror ? 8 : 0);
+	ani->_stepArray.clear();
+	ani->setTargetFrame(-1);
+	if (g_moveTestScaled) {
+		ani->_scaleX = g_moveTestScaleX;
+		ani->_scaleY = g_moveTestScaleY;
+		ani->_rotation = g_moveTestRotation;
+	}
+	ani->setPos(101, 203);
+}
+
+void moveTestRun(AniObject *ani, const Common::String &prefix, int variant, int movementId, bool mirror, bool reverse, int startFrame) {
+	Common::String line = prefix + " " + moveTestState(ani) + " ->";
+	const bool started = ani->startMovement(movementId, 0, -1, mirror, false, reverse, startFrame, true);
+	line += Common::String::format(" %s | %s |", started ? "started" : "no", moveTestState(ani).c_str());
+	int frames = 0;
+	if (variant == 1) {
+		while (ani->_movement && frames < 400) {
+			if (!ani->setNextFrame(true)) {
+				ani->stopMovement(true);
+				break;
+			}
+			line += " " + moveTestFrame(ani);
+			frames++;
+		}
+	} else if (variant == 2) {
+		for (; ani->_movement && frames < 2 && ani->setNextFrame(true); frames++)
+			line += " " + moveTestFrame(ani);
+		ani->stopMovementToPrev(true);
+	} else if (variant == 3) {
+		for (; ani->_movement && frames < 3 && ani->setNextFrame(true); frames++)
+			line += " " + moveTestFrame(ani);
+		if (ani->_movement) {
+			ani->setCurFrame(1, true, true);
+			line += " back " + moveTestFrame(ani);
+			ani->stopMovement(true);
+		}
+	}
+	line += " | " + moveTestState(ani);
+	debugC(1, kDebugInfo, "MT %s", line.c_str());
+}
+
+// the object as it was before the test; the cases rewrite statics, movement, flags, position, scale
+struct AniSnapshot {
+	Statics *statics;
+	Movement *movement;
+	int16 flags;
+	int objectFlags;
+	float x;
+	float y;
+	float z;
+	float scaleX;
+	float scaleY;
+	float rotation;
+	StepArray stepArray;
+	int targetFrame;
+	bool oldAni;
+	int lastMovementId;
+	int counter;
+	// the movement that runs when the test starts
+	int curFrame;
+	Phase *curPhase;
+	float movementX;
+	float movementY;
+	float slideX;
+	float slideY;
+	int movementCounter;
+	Movement *currMovement;
+
+	explicit AniSnapshot(const AniObject *ani)
+		: statics(ani->_statics), movement(ani->_movement), flags(ani->_flags), objectFlags(ani->_objectFlags), x(ani->topLeftXF()), y(ani->topLeftYF()), z(ani->_z),
+		  scaleX(ani->_scaleX), scaleY(ani->_scaleY), rotation(ani->_rotation), stepArray(ani->_stepArray), targetFrame(ani->_targetFrame),
+		  oldAni(ani->_oldAni), lastMovementId(ani->_lastMovementId), counter(ani->_counter), curFrame(0), curPhase(nullptr), movementX(0.0f),
+		  movementY(0.0f), slideX(0.0f), slideY(0.0f), movementCounter(0), currMovement(nullptr) {
+		if (movement) {
+			curFrame = movement->_curFrame;
+			curPhase = movement->_curPhase;
+			movementX = movement->_x;
+			movementY = movement->_y;
+			slideX = movement->_slideX;
+			slideY = movement->_slideY;
+			movementCounter = movement->_counter;
+			currMovement = movement->_currMovement;
+		}
+	}
+
+	void restore(AniObject *ani) const {
+		ani->_statics = statics;
+		ani->_movement = movement;
+		ani->_flags = flags;
+		ani->_objectFlags = objectFlags;
+		ani->setTopLeftF(x, y);
+		ani->_z = z;
+		ani->_scaleX = scaleX;
+		ani->_scaleY = scaleY;
+		ani->_rotation = rotation;
+		ani->_stepArray = stepArray;
+		ani->_targetFrame = targetFrame;
+		ani->_oldAni = oldAni;
+		ani->_lastMovementId = lastMovementId;
+		ani->_counter = counter;
+		if (movement) {
+			movement->_curFrame = curFrame;
+			movement->_curPhase = curPhase;
+			movement->_x = movementX;
+			movement->_y = movementY;
+			movement->_slideX = slideX;
+			movement->_slideY = slideY;
+			movement->_counter = movementCounter;
+			movement->_currMovement = currMovement;
+		}
+	}
+};
+
+void moveTestObject(AniObject *ani) {
+	const Common::String title = name(ani->_id);
+	const bool oldAni = ani->_oldAni;
+	const AniSnapshot snapshot(ani);
+	for (Movement *mov : ani->_movements) {
+		Statics *first = mov->_prevStatic ? mov->_prevStatic : mov->_nextStatic;
+		Statics *last = mov->_nextStatic ? mov->_nextStatic : mov->_prevStatic;
+		if (!first || !last)
+			continue;
+		const int movementId = mov->_id;
+		for (int reverse = 0; reverse < 2; reverse++) {
+			for (int initMirror = 0; initMirror < 2; initMirror++) {
+				for (int mirror = 0; mirror < 2; mirror++) {
+					for (int variant = 1; variant <= 3; variant++) {
+						moveTestReset(ani, reverse ? last : first, initMirror != 0);
+						moveTestRun(ani, Common::String::format("%s mov %d rev %d init %d mir %d v%d", title.c_str(), movementId, reverse, initMirror, mirror, variant), variant,
+							movementId, mirror != 0, reverse != 0, -1);
+					}
+				}
+			}
+		}
+		// a start frame, and the slide of three steps
+		if (mov->_phases.size() > 4) {
+			moveTestReset(ani, first, false);
+			moveTestRun(ani, Common::String::format("%s mov %d startframe", title.c_str(), movementId), 1, movementId, false, false, 2);
+			moveTestReset(ani, first, true);
+			moveTestRun(ani, Common::String::format("%s mov %d startframe mir", title.c_str(), movementId), 1, movementId, true, false, 2);
+		}
+		for (int mirror = 0; mirror < 2; mirror++) {
+			moveTestReset(ani, first, false);
+			Common::String line = Common::String::format("%s mov %d slide mir %d %s ->", title.c_str(), movementId, mirror, moveTestState(ani).c_str());
+			ani->startSliding(movementId, false, -1, mirror != 0, 3.5f, -1.25f);
+			line += " | " + moveTestState(ani) + " |";
+			for (int frames = 0; ani->_movement && frames < 400; frames++) {
+				if (!ani->setNextFrame(true)) {
+					ani->stopMovement(true);
+					break;
+				}
+				line += " " + moveTestFrame(ani);
+			}
+			line += " | " + moveTestState(ani);
+			debugC(1, kDebugInfo, "MT %s", line.c_str());
+		}
+		// a position written while the movement runs
+		for (int oldAniFlag = 0; oldAniFlag < 2; oldAniFlag++) {
+			moveTestReset(ani, first, false);
+			ani->_oldAni = oldAniFlag != 0;
+			ani->startMovement(movementId, 0, -1, false, false, false, -1, true);
+			if (ani->_movement)
+				ani->setNextFrame(true);
+			ani->setPosition(Common::Point(57, 61));
+			debugC(1, kDebugInfo, "MT %s mov %d setposition running oldani %d %s", title.c_str(), movementId, oldAniFlag, moveTestState(ani).c_str());
+			ani->stopMovement(true);
+			ani->_oldAni = oldAni;
+		}
+	}
+
+	// SetStatic between statics (the first ten and the last), standing, SetPos of a standing object
+	Common::Array<Statics *> statics;
+	for (Statics *st : ani->_staticsList) {
+		if (statics.size() < 10 || st == ani->_staticsList.back())
+			statics.push_back(st);
+	}
+	for (Statics *from : statics) {
+		for (int initMirror = 0; initMirror < 2; initMirror++) {
+			moveTestReset(ani, from, initMirror != 0);
+			debugC(1, kDebugInfo, "MT %s standing %d init %d %s", title.c_str(), from->_staticsId, initMirror, moveTestState(ani).c_str());
+			for (int oldAniFlag = 0; oldAniFlag < 2; oldAniFlag++) {
+				moveTestReset(ani, from, initMirror != 0);
+				ani->_oldAni = oldAniFlag != 0;
+				ani->setPosition(Common::Point(57, 61));
+				debugC(1, kDebugInfo, "MT %s setposition standing %d init %d oldani %d %s", title.c_str(), from->_staticsId, initMirror, oldAniFlag, moveTestState(ani).c_str());
+				ani->_oldAni = oldAni;
+			}
+			for (Statics *to : statics) {
+				for (int mirror = 0; mirror < 3; mirror++) {
+					moveTestReset(ani, from, initMirror != 0);
+					if (mirror == 2)
+						ani->setStatic(to->_staticsId);
+					else
+						ani->setStatic(to->_staticsId, mirror != 0);
+					debugC(1, kDebugInfo, "MT %s setstatic %d -> %d init %d mir %d %s", title.c_str(), from->_staticsId, to->_staticsId, initMirror, mirror, moveTestState(ani).c_str());
+				}
+			}
+		}
+	}
+
+	// the cases leave the object as the last one made it: put it back
+	snapshot.restore(ani);
+	debugC(1, kDebugInfo, "MTRESTORE %s statics %d movement %d at %g,%g flags %02x", title.c_str(), ani->_statics ? ani->_statics->_staticsId : 0, ani->_movement ? ani->_movement->_id : 0, ani->topLeftXF(), ani->topLeftYF(), ani->_flags);
+}
+
+void runMoveTest(const Common::String &what) {
+	Scene *scene = g_ngi->_currentScene;
+	if (!scene)
+		return;
+	if (what.hasPrefix("scale:")) {
+		float scaleX = 1.0f;
+		float scaleY = 1.0f;
+		float rotation = 0.0f;
+		if (sscanf(what.c_str() + 6, "%f,%f,%f", &scaleX, &scaleY, &rotation) == 3) {
+			g_moveTestScaled = true;
+			g_moveTestScaleX = scaleX;
+			g_moveTestScaleY = scaleY;
+			g_moveTestRotation = rotation;
+		}
+	}
+	// movetest=1: the animations of the scene, once per id; movetest=hero: Dude only
+	Common::Array<AniObject *> objects;
+	if (what == "hero") {
+		if (g_ngi->_aniMan)
+			objects.push_back(g_ngi->_aniMan);
+	} else {
+		for (AniObject *ani : scene->_aniObjects) {
+			bool seen = false;
+			for (const AniObject *other : objects)
+				seen = seen || other->_id == ani->_id;
+			if (!seen && ani != g_ngi->_aniMan && ani->_id != ANI_MAN)
+				objects.push_back(ani);
+		}
+	}
+	debugC(1, kDebugInfo, "MT begin scene %d, %u animations", scene->_sceneId, objects.size());
+	for (AniObject *ani : objects) {
+		if (!ani->_statics && ani->_staticsList.empty())
+			continue;
+		if (what == "anchors") {
+			// the anchor (someXY) and size of every statics
+			for (const Statics *st : ani->_staticsList) {
+				const Dims size = st->getDimensions();
+				debugC(1, kDebugInfo, "MT anchors %s statics %s anchor %d,%d size %d,%d", name(ani->_id).c_str(), name(st->_staticsId).c_str(), st->_someX, st->_someY, size.x, size.y);
+			}
+			continue;
+		}
+		moveTestObject(ani);
+	}
+	debugC(1, kDebugInfo, "MT done");
+	g_ngi->quitGame();
+}
+
+// --start-movie=<actions> (NGI_TEST_SETUP): ';' separated, done once after the entrance queue:
+//   state=Object:Value, item=ANI_INV_COIN, scroll=x,y, visit=1,2,1,3 (scenes in turn, 7 s each)
+bool g_setupDone = false;
+Common::Array<int> &visits() { // function-local statics: no global destructors
+	static Common::Array<int> list;
+	return list;
+}
+Common::Array<int> &visitEntrances() {
+	static Common::Array<int> list;
+	return list;
+}
+uint g_nextVisit = 0;
+uint32 g_visitTimer = 0;
+uint32 g_firstVisit = 7000; // visitdelay=MS: the wait before the first visit
+int g_itemAt = -1; // itemat=MS:ITEM: the item is put into the inventory after MS ms
+Common::String &itemAtName() { // function-local static: no global destructor
+	static Common::String name;
+	return name;
+}
+uint32 g_setupTime = 0;
+int g_visitScene = 0; // visitscene=N: the visit timer only runs while scene N is shown
+struct LadderStep {
+	int step;
+	uint32 delay;
+};
+// ladder=STEP@MS: the ladder of scene 4 goes to the step MS ms after the previous action
+Common::Array<LadderStep> &ladderSteps() {
+	static Common::Array<LadderStep> list;
+	return list;
+}
+uint g_nextLadderStep = 0;
+Common::StringArray &watched() {
+	static Common::StringArray list;
+	return list;
+}
+bool &watchPositions() {
+	static bool positions = false;
+	return positions;
+}
+
+Common::Array<uint> &watchedHash() {
+	static Common::Array<uint> list;
+	return list;
+}
+int g_shootX = -1; // shootx=X: DoShootKozawka judges the shot by this x
+const int kNoPlankJump = -1000;
+int g_plankJump = kNoPlankJump; // plankjump=N: the hero jumps when the kozawka walks at its frame N (N < 0: on its way up)
+uint32 g_ladderTimer = 0;
+
+Common::String toGameEncoding(const Common::String &utf8) {
+	return Common::U32String(utf8, Common::kUtf8).encode(Common::kWindows1251);
+}
+
+void runSetup() {
+	if (!ConfMan.hasKey("start_movie") || !g_ngi->_currentScene)
+		return;
+	const Common::String setup = ConfMan.get("start_movie");
+	Common::StringTokenizer actions(setup, ";");
+	while (!actions.empty()) {
+		const Common::String action = actions.nextToken();
+		const int equals = action.findFirstOf('=');
+		if (equals == (int)Common::String::npos)
+			continue;
+		const Common::String key = action.substr(0, equals);
+		const Common::String value = action.substr(equals + 1);
+		if (key == "state") {
+			const int colon = value.findFirstOf(':');
+			if (colon == (int)Common::String::npos)
+				continue;
+			const Common::String object = toGameEncoding(value.substr(0, colon));
+			const Common::String state = toGameEncoding(value.substr(colon + 1));
+			warning("TESTMODE: state %s = %s", value.substr(0, colon).c_str(), value.substr(colon + 1).c_str());
+			g_ngi->setState(object, g_ngi->getStateValue(object, state.c_str()));
+		} else if (key == "type") {
+			// type=WORD: the characters go to CGame::OnChar like typed ones (type=cheater)
+			for (uint i = 0; i < value.size(); i++)
+				g_ngi->onChar(value[i]);
+		} else if (key == "key") {
+			// key=CODE: an Android key code is pressed and released (4 back, 68 grave = the debug scene);
+			// keydown=CODE and keyup=CODE do one half (132 = F2 steps the wait mode)
+			g_ngi->onKeyDown(atoi(value.c_str()));
+			g_ngi->onKeyUp(atoi(value.c_str()));
+		} else if (key == "keydown") {
+			g_ngi->onKeyDown(atoi(value.c_str()));
+		} else if (key == "keyup") {
+			g_ngi->onKeyUp(atoi(value.c_str()));
+		} else if (key == "shotnow") {
+			testShotNow();
+		} else if (key == "shotnext") {
+			testShotNext();
+		} else if (key == "movetest") {
+			runMoveTest(value);
+		} else if (key == "watchpos") {
+			watchPositions() = value != "0";
+		} else if (key == "watch") {
+			// watch=ANI_NAME: a log line whenever its statics or movement changes
+			watched().push_back(value);
+			watchedHash().push_back(0);
+		} else if (key == "showstate") {
+			// showstate=Object: logs the number of its state
+			warning("TESTMODE: state of %s is %d", value.c_str(), g_ngi->getStateId(toGameEncoding(value)));
+		} else if (key == "item") {
+			warning("TESTMODE: item %s", value.c_str());
+			g_ngi->_inventory->addItem(value, 1);
+		} else if (key == "task") {
+			// task=ID: its chapter becomes the active one (a scene boot has none) and the task is activated
+			Task *task = g_ngi->_taskManager->findTask(value);
+			warning("TESTMODE: task %s%s", value.c_str(), task ? "" : " is unknown");
+			if (task) {
+				g_ngi->_chapterManager->setActiveChapter(task->_enableChapter);
+				g_ngi->_taskManager->activateTask(task);
+			}
+		} else if (key == "achievements") {
+			// achievements=N[,all]: the first N achievements are reached, the list is pushed (,all: all)
+			const int comma = value.findFirstOf(',');
+			const uint count = atoi(value.c_str());
+			Common::Array<Achievement *> &all = g_ngi->_achievementsManager->_achievements;
+			for (uint i = 0; i < count && i < all.size(); i++)
+				all[i]->_state = Achievement::kReached;
+			warning("TESTMODE: %u achievements are reached", count);
+			g_ngi->pushScene(SC_ACHIEVEMENTS);
+			if (comma != (int)Common::String::npos && value.substr(comma + 1) == "all")
+				static_cast<AchievementsController *>(g_ngi->findScene(SC_ACHIEVEMENTS)->_controller.get())->onGuiEvent("BTN_SC_ACHIEVEMENTS_SHOW_ALL", "unpress");
+		} else if (key == "achievement") {
+			// achievement=N[,reached|fb]: the card of the N-th achievement is pushed, as the list does
+			const int comma = value.findFirstOf(',');
+			const Common::String how = comma == (int)Common::String::npos ? Common::String() : value.substr(comma + 1);
+			const uint index = atoi(value.c_str());
+			if (index < g_ngi->_achievementsManager->_achievements.size()) {
+				Achievement *achievement = g_ngi->_achievementsManager->_achievements[index];
+				if (how == "reached" || how == "fb")
+					achievement->_state = Achievement::kReached;
+				achievement->_isFB = how == "fb";
+				warning("TESTMODE: achievement %u (%s) %s", index, achievement->_id.c_str(), how.empty() ? "not reached" : how.c_str());
+				static_cast<AchievementController *>(g_ngi->findScene(SC_ACHIEVEMENT)->_controller.get())->setAchievement(achievement);
+				g_ngi->pushScene(SC_ACHIEVEMENT);
+			}
+		} else if (key == "restart") {
+			// restart=1: CMainMenu::RestartGame, the new game of the menu
+			warning("TESTMODE: the game restarts");
+			static_cast<MainMenuController *>(g_ngi->findScene(SC_MAINMENU)->_controller.get())->restartGame();
+		} else if (key == "scroll") {
+			int x = 0;
+			int y = 0;
+			if (sscanf(value.c_str(), "%d,%d", &x, &y) == 2) {
+				warning("TESTMODE: camera %d, %d", x, y);
+				g_ngi->_currentScene->_x = x;
+				g_ngi->_currentScene->_y = y;
+				g_ngi->_sceneRect.moveTo(x, y);
+			}
+		} else if (key == "ladder") {
+			LadderStep ladder;
+			ladder.step = atoi(value.c_str());
+			const int at = value.findFirstOf('@');
+			ladder.delay = at == (int)Common::String::npos ? 0 : atoi(value.substr(at + 1).c_str());
+			ladderSteps().push_back(ladder);
+		} else if (key == "physics") {
+			runPhysicsTest(value);
+		} else if (key == "plankjump") {
+			g_plankJump = atoi(value.c_str());
+		} else if (key == "shootx") {
+			g_shootX = atoi(value.c_str());
+		} else if (key == "itemat") {
+			// itemat=MS:ITEM
+			g_itemAt = atoi(value.c_str());
+			const int colon = value.findFirstOf(':');
+			if (colon != (int)Common::String::npos)
+				itemAtName() = value.substr(colon + 1);
+		} else if (key == "visitscene") {
+			g_visitScene = atoi(value.c_str());
+		} else if (key == "visitdelay") {
+			g_firstVisit = atoi(value.c_str());
+		} else if (key == "visit") {
+			Common::StringTokenizer scenes(value, ",");
+			while (!scenes.empty()) {
+				// SCENE or SCENE/ENTRANCE (4/696 = SC_4 TrubaRight)
+				const Common::String token = scenes.nextToken();
+				const int slash = token.findFirstOf('/');
+				visits().push_back(atoi(token.c_str()));
+				visitEntrances().push_back(slash == (int)Common::String::npos ? 0 : atoi(token.substr(slash + 1).c_str()));
+			}
+			g_visitTimer = 7000;
+		}
+	}
+}
+
+int g_frame = 0;
+int g_spot = 0;
+int g_idleFrames = 0;
+uint32 g_elapsed = 0;
+uint g_lastHeroState = 0;
+int g_lastCameraX = -99999;
+uint g_lastEaterState = 0;
+
+const Spot *findSpot(int sceneId, int spot) {
+	for (const Spot &candidate : kSpots) {
+		if (candidate.sceneId == sceneId && candidate.spot == spot)
+			return &candidate;
+	}
+	return nullptr;
+}
+
+Common::String name(int id) {
+	if (!g_ngi->_gameProject)
+		return Common::String::format("%d", id);
+	Common::String symbol = g_ngi->_gameProject->_objectIds.findName(id);
+	return symbol.empty() ? Common::String::format("%d", id) : Common::String::format("%d %s", id, symbol.c_str());
+}
+
+Common::String heroState(const TestInfo &info) {
+	if (!info.hero)
+		return "no hero";
+	Common::String state = Common::String::format("hero %d,%d z %d flags %02x%s mq %d | %s %s", info.heroPos.x, info.heroPos.y, info.heroZ, info.heroFlags,
+		info.heroMirror ? " MIRROR" : "", info.heroQueue, info.heroMoving ? "movement" : "statics", info.heroAction.c_str());
+	if (info.heroMoving)
+		state += Common::String::format(" phase %d/%d mov xy %d,%d", info.phase, info.phases, info.movementPos.x, info.movementPos.y);
+	state += Common::String::format(" size %dx%d anchor %d,%d | quad %d,%d - %d,%d", info.size.x, info.size.y, info.anchor.x, info.anchor.y,
+		info.quad.left, info.quad.top, info.quad.right, info.quad.bottom);
+	return state;
+}
+
+} // End of anonymous namespace
+
+bool loadSceneXmlFile(Scene &scene, const Common::String &path) {
+	Common::FSNode file(Common::Path(path, '/'));
+	scene._xmlDocument.reset(loadXmlDocument(file.createReadStream(), path));
+	if (!scene._xmlDocument)
+		return false;
+	// the test scene has no controller: the builder of CFPController stands in for it
+	if (!scene._objectBuilder)
+		scene.setObjectBuilder(new FPObjectBuilder(&scene));
+	scene.initFromDocument();
+	return true;
+}
+
+bool testmode_active() {
+	return g_spot || testmode_updatesPerFrame() > 1;
+}
+
+int testmode_updatesPerFrame() {
+	return DebugMan.isDebugChannelEnabled(kDebugFast) ? 6 : 1;
+}
+
+void testmode_setSpot(int spot) {
+	g_spot = spot;
+	g_idleFrames = 0;
+}
+
+void testmode_getInfo(TestInfo &info) {
+	info.frame = g_frame;
+	info.step = g_elapsed;
+	info.fast = testmode_updatesPerFrame() > 1;
+	if (g_spot && g_ngi->_currentScene) {
+		const Spot *spot = findSpot(g_ngi->_currentScene->_sceneId, g_spot);
+		info.pendingSpot = spot ? spot->name : Common::String::format("no spot %d", g_spot);
+	}
+
+	Scene *scene = g_ngi->_currentScene;
+	if (!scene)
+		return;
+	info.sceneId = scene->_sceneId;
+	info.sceneName = name(scene->_sceneId);
+	info.camera = Common::Point(scene->_x, scene->_y);
+	info.mouse = g_ngi->_mouseScreenPos;
+	info.mouseInScene = info.mouse + info.camera;
+
+	if (g_ngi->_gameVersion >= 201509) {
+		// the queues belong to the scene: the ones that run (the made ones have no name)
+		for (const MessageQueue *queue : scene->_messageQueues) {
+			if (queue->_state != 0)
+				info.queues.push_back(name(queue->_queueId));
+		}
+		for (const MessageQueue *queue : scene->_madeQueues) {
+			if (queue->_state != 0)
+				info.queues.push_back(name(queue->_queueId));
+		}
+	} else {
+		for (const MessageQueue *queue : *g_ngi->_globalMessageQueueList) {
+			if (!queue->_isFinished)
+				info.queues.push_back(name(queue->_queueId));
+		}
+	}
+
+	AniObject *hero = g_ngi->_aniMan;
+	if (!hero)
+		return;
+	info.hero = true;
+	info.heroPos = Common::Point(hero->pivotX(), hero->pivotY());
+	info.heroZ = hero->_z;
+	info.heroFlags = hero->_flags;
+	info.heroQueue = hero->_queue ? hero->_queue->_id : hero->_messageQueueId;
+	info.heroMirror = (hero->_flags & 8) != 0;
+	if (hero->_movement) {
+		const Movement *movement = hero->_movement;
+		info.heroMoving = true;
+		info.heroAction = name(movement->_id);
+		info.phase = movement->_curFrame;
+		info.phases = movement->_phases.size();
+		info.loopDelay = movement->_loopDelay;
+		info.movementPos = Common::Point(movement->_x, movement->_y);
+		if (movement->_curPhase) {
+			const Dims size = movement->_curPhase->getDimensions();
+			info.size = Common::Point(size.x, size.y);
+			info.anchor = Common::Point(movement->_curPhase->_someX, movement->_curPhase->_someY);
+		}
+	} else if (hero->_statics) {
+		info.heroAction = name(hero->_statics->_staticsId);
+		const Dims size = hero->_statics->getDimensions();
+		info.size = Common::Point(size.x, size.y);
+		info.anchor = Common::Point(hero->_statics->_someX, hero->_statics->_someY);
+	}
+	info.quad = hero->getBounds();
+}
+
+void testmode_update(uint32 elapsed) {
+	g_frame++;
+	g_elapsed = elapsed;
+
+	// --start-movie=dumpload=DIR: before anything else runs in the first update
+	if (g_frame == 1 && ConfMan.hasKey("start_movie")) {
+		Common::StringTokenizer actions(ConfMan.get("start_movie"), ";");
+		while (!actions.empty()) {
+			const Common::String action = actions.nextToken();
+			if (action.hasPrefix("dumpload=")) {
+				runLoadDump(action.substr(9));
+				return;
+			}
+			if (action.hasPrefix("dumpclean=")) {
+				runLoadDump(action.substr(10), true);
+				return;
+			}
+			if (action.hasPrefix("dumpentry=")) {
+				runEntryDump(action.substr(10));
+				return;
+			}
+			if (action.hasPrefix("xmlcheck=")) {
+				runXmlCheck(action.substr(9));
+				return;
+			}
+		}
+	}
+
+	AniObject *hero = g_ngi->_aniMan;
+
+	// --debugflags=info: a log line whenever Dude's movement or phase changes
+	if (DebugMan.isDebugChannelEnabled(kDebugInfo) && g_ngi->_currentScene) {
+		TestInfo info;
+		testmode_getInfo(info);
+		const Common::String state = heroState(info);
+		const uint stateHash = Common::hashit(state.c_str());
+		if (info.camera.x != g_lastCameraX) {
+			g_lastCameraX = info.camera.x;
+			debugC(1, kDebugInfo, "INFO f %d t %u CAMERA %d,%d", g_frame, g_system->getMillis(), info.camera.x, info.camera.y);
+		}
+		if (stateHash != g_lastHeroState) {
+			g_lastHeroState = stateHash;
+			debugC(1, kDebugInfo, "INFO f %d t %u scene %d %s", g_frame, g_system->getMillis(), info.sceneId, state.c_str());
+		}
+
+		// follow the statics of Egggulper: after each egg it must be MID1, MID2, FAT
+		uint32 eaterId = 0;
+		if (g_ngi->_gameProject && g_ngi->_gameProject->_objectIds.findId("ANI_EGGEATER", eaterId)) {
+			const AniObject *eater = g_ngi->_currentScene->findAniObjectById(eaterId, 0);
+			if (eater) {
+				const Common::String eaterState = eater->_movement ? Common::String::format("movement %d %s", eater->_movement->_id, name(eater->_movement->_id).c_str()) :
+					eater->_statics ? Common::String::format("statics %d %s", eater->_statics->_staticsId, name(eater->_statics->_staticsId).c_str()) : Common::String("none");
+				const Common::String line = Common::String::format("%s flags %02x z %g center %d,%d", eaterState.c_str(), eater->_flags, eater->_z, eater->getCenter().x, eater->getCenter().y);
+				const uint eaterHash = Common::hashit(Common::String::format("%s %02x %g", eaterState.c_str(), eater->_flags, eater->_z).c_str());
+				if (eaterHash != g_lastEaterState) {
+					g_lastEaterState = eaterHash;
+					debugC(1, kDebugInfo, "INFO f %d t %u EGGEATER %s", g_frame, g_system->getMillis(), line.c_str());
+				}
+			}
+		}
+	}
+
+	for (uint i = 0; i < watched().size() && g_ngi->_currentScene && g_ngi->_gameProject; i++) {
+		uint32 id = 0;
+		if (!g_ngi->_gameProject->_objectIds.findId(watched()[i], id))
+			continue;
+		const AniObject *ani = g_ngi->_currentScene->findAniObjectById(id, 0);
+		if (!ani)
+			continue;
+		const Common::String line = ani->_movement ? Common::String::format("movement %s", name(ani->_movement->_id).c_str()) :
+			ani->_statics ? Common::String::format("statics %s", name(ani->_statics->_staticsId).c_str()) : Common::String("none");
+		const Common::Point topLeft = ani->getPosition();
+		const int frame = ani->_movement ? ani->_movement->_curFrame : -1;
+		const Common::String state = Common::String::format("%s flags %02x z %g at %d,%d topleft %d,%d frame %d", line.c_str(), ani->_flags, ani->_z, ani->pivotX(), ani->pivotY(),
+			topLeft.x, topLeft.y, frame);
+		// watchpos=1: also a line for every frame and position change
+		const uint hash = watchPositions() ? Common::hashit(state.c_str()) : Common::hashit(Common::String::format("%s %02x", line.c_str(), ani->_flags).c_str());
+		if (hash != watchedHash()[i]) {
+			watchedHash()[i] = hash;
+			debugC(1, kDebugInfo, "INFO t %u WATCH %s %s", g_system->getMillis(), watched()[i].c_str(), state.c_str());
+		}
+	}
+
+	if (g_setupDone && g_itemAt >= 0) {
+		g_setupTime += elapsed;
+		if (g_setupTime >= (uint32)g_itemAt) {
+			warning("TESTMODE: item %s", itemAtName().c_str());
+			g_ngi->_inventory->addItem(itemAtName(), 1);
+			g_itemAt = -1;
+		}
+	}
+
+	if (g_setupDone && g_nextVisit < visits().size() && (!g_visitScene || (g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == g_ngi->convertScene(g_visitScene)))) {
+		g_visitTimer += elapsed;
+		if (g_visitTimer >= (g_nextVisit == 0 ? g_firstVisit : 7000)) {
+			g_visitTimer = 0;
+			const int entranceId = visitEntrances()[g_nextVisit];
+			const int sceneId = g_ngi->convertScene(visits()[g_nextVisit++]);
+			warning("TESTMODE: visit scene %d entrance %d", sceneId, entranceId);
+			// with an entrance it is the SETSCENE command of the game (scene change at the end of the frame)
+			if (entranceId)
+				g_ngi->_gameLoader->preloadScene(sceneId, entranceId);
+			else
+				g_ngi->_gameLoader->setScene(sceneId, 0);
+			return;
+		}
+	}
+
+	if (g_setupDone && g_nextLadderStep < ladderSteps().size() && g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == SC_4) {
+		Sc04Controller &controller = static_cast<Sc04Controller &>(sceneController(*g_ngi->_currentScene));
+		// the delay runs while the hero stands on the ladder without a queue
+		if (controller.testLadderReady()) {
+			g_ladderTimer += elapsed;
+			if (g_ladderTimer >= ladderSteps()[g_nextLadderStep].delay) {
+				g_ladderTimer = 0;
+				const int step = ladderSteps()[g_nextLadderStep++].step;
+				warning("TESTMODE: ladder step %d", step);
+				controller.testLadderStep(step);
+			}
+		}
+	}
+
+	if (g_setupDone && g_plankJump != kNoPlankJump && g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == SC_4) {
+		Sc04Controller &controller = static_cast<Sc04Controller &>(sceneController(*g_ngi->_currentScene));
+		controller._testShootX = g_shootX;
+		if (controller.testPlankJump(g_plankJump))
+			warning("TESTMODE: plank jump");
+	}
+
+	if ((g_setupDone && !g_spot) || !hero || !g_ngi->_currentScene)
+		return;
+
+	// Dude has to stand after the entrance queue
+	g_idleFrames = hero->_movement || hero->_messageQueueId || hero->_queue ? 0 : g_idleFrames + 1;
+	if (g_idleFrames < 10)
+		return;
+
+	if (!g_setupDone) {
+		g_setupDone = true;
+		runSetup();
+		// an earlier scene leaves Dude in the shared animation handler, a direct boot has to do it
+		if (g_ngi->_gameVersion >= 201509 && g_ngi->_aniHandler)
+			g_ngi->_aniHandler->attachObject(hero->_id);
+	}
+	if (!g_spot)
+		return;
+
+	const Spot *spot = findSpot(g_ngi->_currentScene->_sceneId, g_spot);
+	if (!spot) {
+		warning("TESTMODE: no spot %d in scene %d", g_spot, g_ngi->_currentScene->_sceneId);
+	} else {
+		warning("TESTMODE: Dude goes to %s (%d, %d)", spot->name, spot->x, spot->y);
+		Scene &scene = *g_ngi->_currentScene;
+		// the motion controller must know where Dude is
+		if (!scene._motionController || !scene._motionController->setPosImmediate(hero, spot->x, spot->y))
+			hero->setPos(spot->x, spot->y);
+		const int margin = scene._dims.x > g_ngi->gameWidth() ? g_ngi->_wideOfs : 0;
+		scene._x = CLIP(spot->cameraX, margin, MAX(margin, scene._dims.x - g_ngi->gameWidth() - margin));
+		scene._y = 0;
+		g_ngi->_sceneRect.moveTo(scene._x, scene._y);
+		// a test run does not wait for the demo scroll of scene 4
+		if (spot->sceneId == SC_4)
+			g_ngi->setState(SC4_DEMO_SCROLL_STATE, g_ngi->getStateValue(SC4_DEMO_SCROLL_STATE, SC4_DEMO_SCROLL_DONE));
+		if (spot->item) {
+			if (g_ngi->usesXMLProject()) {
+				g_ngi->_inventory->addItem(g_ngi->_gameProject->_objectIds.findName(spot->item), 1);
+			} else {
+				Inventory2 *inventory = getGameLoaderInventory();
+				inventory->addItem(spot->item, 1);
+				inventory->recalcItemPos();
+			}
+		}
+	}
+	g_spot = 0;
+}
+
+} // End of namespace NGI

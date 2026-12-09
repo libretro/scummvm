@@ -26,6 +26,7 @@
 
 namespace NGI {
 
+class Scene;
 class PictureObject;
 class Texture;
 class Sound;
@@ -58,6 +59,9 @@ class BaseModalObject {
 	virtual void update() = 0;
 
 	virtual void saveload() = 0;
+
+	/** The scene of a dialog that is a scene of the original (CGame::PushScene), else null */
+	virtual const Scene *getScene() const { return nullptr; }
 };
 
 class ModalIntro : public BaseModalObject {
@@ -173,7 +177,7 @@ class ModalFinal : public BaseModalObject {
 	void unloadScenes();
 };
 
-class CreditsController : public BaseModalObject {
+class ModalCredits : public BaseModalObject {
 	Scene *_sceneTitles;
 	PictureObject *_creditsPic;
 	bool _fadeIn;
@@ -185,8 +189,8 @@ class CreditsController : public BaseModalObject {
 	int _maxY;
 
  public:
-	CreditsController();
-	~CreditsController() override;
+	ModalCredits();
+	~ModalCredits() override;
 
 	bool pollEvent() override { return true; }
 	bool handleMessage(Command *message) override;
@@ -260,10 +264,10 @@ public:
 	void launch();
 };
 
-class ModalQuery : public BaseModalObject {
+class QueryDlg : public BaseModalObject {
 public:
-	ModalQuery();
-	~ModalQuery() override;
+	QueryDlg();
+	~QueryDlg() override;
 
 	bool pollEvent() override { return true; }
 	bool handleMessage(Command *message) override;
@@ -272,7 +276,7 @@ public:
 	void saveload() override {}
 
 	bool create(Scene *sc, Scene *bgScene, int picId);
-	int getQueryResult() { return _queryResult; }
+	int getRetVal() { return _queryResult; }
 
 
 private:
@@ -301,7 +305,7 @@ public:
 	void setup(Scene *sc, int mode);
 	void processKey(int action);
 
-	char *getSaveName();
+	char *getRetVal();
 	bool getFileInfo(int slot, SavegameItem *fileinfo);
 
 	Common::Rect _rect;
@@ -317,8 +321,8 @@ public:
 	PictureObject *_fullD;
 	PictureObject *_fullL;
 	Scene *_menuScene;
-	int _mode;
-	ModalQuery *_queryDlg;
+	int _isSaving;
+	QueryDlg *_queryDlg;
 	Common::Array <SavegameItem> _files;
 	Common::Array <PictureObject *> _arrayL;
 	Common::Array <PictureObject *> _arrayD;

@@ -549,6 +549,7 @@ SMeshModifier::SMeshModifier(Common::SeekableReadStream &stream) {
 	HaloesStatus = stream.readByte(); // TODO: Signed.
 	stream.read(stringBuffer, T3D_NAMELEN);
 	animName = stringBuffer;
+	stream.skip(1); // Realign to 4-byte alignment (MSVC6)
 }
 
 SMeshModifier::SMeshModifier(const char *name, int16 com, void *p) {
@@ -848,7 +849,7 @@ void SetMeshMaterialMovieFrame(t3dMESH *m, int8 op, int32 newframe) {
  *              ChangeMeshMaterialFlags
  * --------------------------------------------------*/
 void ChangeMeshMaterialFlag(t3dMESH *m, int8 add, uint32 newflag) {
-	if (!m || m->hasFaceMaterial()) return;
+	if (!m || !m->hasFaceMaterial()) return;
 
 	if (add > 0) {
 		m->FList[0].getMaterial()->addProperty(newflag);

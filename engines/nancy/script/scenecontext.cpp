@@ -216,7 +216,8 @@ Common::String SceneContext::findGlobalName(const Record *record) const {
 }
 
 bool SceneContext::include(const Common::String &name) {
-	if (g_nancy->getGameType() >= kGameTypeNancyDossier2) {
+	// From Nancy20 on, a scene runs each script it includes only once
+	if (g_nancy->getGameType() >= kGameTypeNancy20) {
 		if (_includedNames.contains(name)) {
 			return true;
 		}
@@ -365,6 +366,18 @@ void SceneContext::registerGraphics() {
 }
 
 void SceneContext::end() {
+	// The records store their state before the scene goes, as they do when the
+	// game is saved. The cryptograms of Nancy20 scene 5298 keep their letters
+	// that way. Before Nancy20, a function of the scene can do it instead.
+	if (g_nancy->getGameType() < kGameTypeNancy20) {
+		onSave();
+	} else {
+		const Common::Array<Record *> records = _records;
+		for (Record *record : records) {
+			record->onSave();
+		}
+	}
+
 	for (Record *record : _records) {
 		record->onDie();
 	}
@@ -514,6 +527,10 @@ void SceneContext::runFrame(double elapsedTime) {
 	applyStreamPause();
 
 	// The records made since the last frame join in
+	for (Record *record : _newRecords) {
+		record->join();
+	}
+
 	_records.push_back(_newRecords);
 	_newRecords.clear();
 

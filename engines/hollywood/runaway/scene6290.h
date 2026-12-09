@@ -33,6 +33,8 @@ public:
 
 	void click(Common::Point mouse, RunawayVerb verb, byte item) override;
 	byte hotspotAt(Common::Point mouse) const override;
+	bool hasVerbControls() const override { return !_keyboard; }
+	void setCameraX(int x) override;
 	Common::U32String actionCaption(byte id, RunawayVerb verb, byte item) const override;
 	bool canSave() const override;
 	bool busy() const override;
@@ -47,6 +49,7 @@ private:
 	void advanceCustomGameplayLoop(uint32 delta) override;
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;
 	void drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) override;
+	void drawRoomAnimation(Graphics::ManagedSurface &viewport) override;
 	ActionResult dispatchCustomSceneAction(uint16 action) override;
 	void handleCustomDialogueChoice(byte effect) override;
 	void resumeAmbientAudio(bool entering) override;
@@ -72,8 +75,11 @@ private:
 	RunawayAnimation _keyboardBrian, _keyboardButtons, _keyboardPlatform;
 	Common::Array<byte> _keyboardMask, _keyboardMaps;
 	RunawayAnimation _machineAmbientAnimation, _machineOverlayAnimation, _machineIndicator;
+	RunawayAnimation _portalAnimation;
 	byte _joshuaFrame = 0;
 	uint32 _joshuaTick = 0;
+	uint32 _portalStarted = 0;
+	bool _portalActive = false;
 	bool _joshuaTalking = false, _joshuaAnimating = false, _joshuaDown = false;
 	bool _keyboard = false, _reviewingMelody = false;
 	bool _noteSoundPlayed = false;

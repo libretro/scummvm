@@ -29,14 +29,14 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{910, 599, 3, {301, 302}, {0, 3}, {1023, 599}, 6}, // 1: Oil well area.
-	{696, 510, 0, {303, 304}, {0, 0}, {668, 390}, 4}, // 2: Entrance to the house.
+	{910, 599, 3, {301, 302}, {0, 3}, {1023, 599}, 6, false, false, true}, // 1: Oil well area.
+	{696, 510, 0, {303, 304}, {0, 0}, {668, 390}, 4, false, false, true}, // 2: Entrance to the house.
 	{846, 509, 0, {305, 306}, {0, 0}, {837, 455}}, // 3: Sign.
 	{676, 510, 7, {307, 308}, {0, 1}, {517, 463}, 3}, // 4: Oscar.
 	{244, 416, 7, {309, 310}, {0, 0}, {216, 394}}, // 5: Ladder.
-	{696, 510, 0, {312, 313}, {0, 1}, {668, 390}, 5}, // 6: Entrance to the house.
+	{696, 510, 0, {312, 313}, {0, 1}, {668, 390}, 5, false, false, true}, // 6: Entrance to the house.
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{50, 599, 5, {326, 327}, {0, 3}, {0, 599}, 7} // 8: Path.
+	{50, 599, 5, {326, 327}, {0, 3}, {0, 599}, 7, false, false, true} // 8: Path.
 };
 
 const RunawayResponse kResponses[] = {
@@ -49,7 +49,8 @@ const RunawayResponse kResponses[] = {
 
 const RunawayItemAction kItemActions[] = {
 	{8090, 12, 4, 325}, // Offer Oscar the sheriff's badge.
-	{8090, 22, 4, 314}  // Offer raw tobacco leaves (native item 27).
+	{8090, 22, 4, 314}, // Offer raw tobacco leaves (native item 27).
+	{8090, 11, 4, 328}  // Bring the new sheriff his rifle.
 };
 
 } // End of anonymous namespace
@@ -100,6 +101,9 @@ void Scene8090::applyCustomHotspotState() {
 
 void Scene8090::prepareCustomGameplayLoop() {
 	_oscar.resume(_now);
+	if (_finale.oscarNeedsRifle) {
+		setOscarPose(13, 100, 94);
+	}
 }
 
 void Scene8090::runCustomEntrySequence() {
@@ -116,12 +120,20 @@ void Scene8090::runCustomEntrySequence() {
 		_arrivalStarted = _now;
 		break;
 	case 8093: // Oscar returns armed, ready to confront the gangsters.
-		_inventory.remove(11);
+		_finale.oscarNeedsRifle = 0;
 		_position = Common::Point(676, 510);
 		_walkPath.reset(_position);
 		_facing = 7;
-		_animatesOscar = true;
-		beginRoomAnimationRange(430, 14, 53, 0, 13, false);
+		if (_inventory.contains(11)) {
+			_inventory.select(0);
+			setOscarPose(13, 100, 94);
+			beginActorAnimation(424, 214, 11);
+			for (int frame = 9; frame >= 0; --frame) {
+				_actionFrames.push_back(frame);
+			}
+		} else {
+			deferAction(430);
+		}
 		break;
 	case 8094: // Follow Oscar's plan back to Sushi.
 		_position = Common::Point(676, 510);
@@ -131,6 +143,10 @@ void Scene8090::runCustomEntrySequence() {
 		deferAction(434);
 		break;
 	default:
+		// Continue the walking pose from the wide view.
+		_facing = 7;
+		_walkPath.reset(_position, 5);
+		_actor.setFrame(_facing, 5);
 		walkTo(Common::Point(837, 550), 7);
 		break;
 	}
@@ -215,6 +231,14 @@ bool Scene8090::drawCustomComposite(Graphics::ManagedSurface &viewport) {
 }
 
 void Scene8090::handleAnimationFrameHook() {
+	if (_roomAction == 420 && _actionStep == 24) {
+		// The badge leaves Brian's hand and becomes part of Oscar's pose.
+		setOscarPose(13, 100, 0);
+	} else if (_roomAction == 421 && _actionStep == 22) {
+		say(20, 5, false, 1);
+		say(20, 6);
+		_actionParallel = true;
+	}
 	if (_roomAction == 402 && _actionStep == 9) {
 		_audio.playFootstep(1, _random.getRandomBit(), 90, 696);
 	} else if (_roomAction == 403 && (_actionStep == 5 || _actionStep == 9)) {
@@ -351,20 +375,28 @@ RunawayRoomScene::ActionResult Scene8090::dispatchCustomSceneAction(uint16 actio
 	case 327: // Return to the town overview.
 		leaveRoom(8350);
 		break;
+	case 328: // Give Oscar the rifle after he has asked for it.
+		if (_finale.oscarNeedsRifle && _inventory.contains(11)) {
+			leaveRoom(8093);
+		} else {
+			executeItemAction(defaultItemAction(11, 4));
+		}
+		break;
 	case 400: // Oscar resumes chewing after the conversation.
 		_oscar.startIdle();
 		break;
 	case 401: // Oscar opens the curtain for Brian.
+		// The animation supplies the moving curtain over the cleared doorway.
+		_curtainOpen = true;
 		_animatesOscar = true;
 		_audio.stopEffect(1);
 		beginRoomAnimationRange(401, 11, 33, 0, 32, false);
-		break;
+		return kBackgroundChanged;
 	case 1401: // Keep the curtain open while Brian goes inside.
-		_curtainOpen = true;
 		setOscarPose(11, 33, 32);
 		_animatesOscar = false;
 		deferAction(402);
-		return kBackgroundChanged;
+		break;
 	case 402: // Brian steps through the doorway.
 		beginRoomAnimationRange(402, 8, 15, 0, 14);
 		break;
@@ -380,6 +412,9 @@ RunawayRoomScene::ActionResult Scene8090::dispatchCustomSceneAction(uint16 actio
 		_animatesOscar = false;
 		_oscarPose = 0;
 		_oscar.startIdle();
+		if (_finale.oscarNeedsRifle) {
+			setOscarPose(13, 100, 94);
+		}
 		_position = Common::Point(696, 510);
 		_walkPath.reset(_position);
 		_facing = 4;
@@ -399,8 +434,8 @@ RunawayRoomScene::ActionResult Scene8090::dispatchCustomSceneAction(uint16 actio
 		_animatesOscar = false;
 		setOscarPose(13, 100, 60);
 		_oscarMouth = 60;
-		for (uint i = 5; i <= 11; ++i) {
-			say(20, i, false, i == 5 || i == 8 || i == 10);
+		for (uint i = 7; i <= 11; ++i) {
+			say(20, i, false, i == 8 || i == 10);
 		}
 		deferAction(422);
 		break;
@@ -420,10 +455,20 @@ RunawayRoomScene::ActionResult Scene8090::dispatchCustomSceneAction(uint16 actio
 		}
 		deferAction(423);
 		break;
-	case 423: // Arm Oscar with the borrowed rifle, or fetch it from Sushi.
-		_oscarPose = 0;
-		_oscar.startIdle();
-		leaveRoom(_inventory.contains(11) ? 8093 : 8373);
+	case 423: // Wait for the player to give Oscar the rifle in restored content.
+		if (_restoredContent) {
+			_finale.oscarNeedsRifle = 1;
+		} else {
+			_oscarPose = 0;
+			_oscar.startIdle();
+			leaveRoom(_inventory.contains(11) ? 8093 : 8373);
+		}
+		break;
+	case 1424: // Finish offering the rifle before Oscar accepts it.
+	case 430:
+		_inventory.remove(11);
+		_animatesOscar = true;
+		beginRoomAnimationRange(430, 14, 53, 0, 13, false);
 		break;
 	case 1430: // Oscar shows Brian his rifle.
 		_animatesOscar = false;
@@ -475,8 +520,15 @@ void Scene8090::startOscarConversation() {
 	_afterConversation = 400;
 	_oscar.setTalking(true);
 	_audio.stopEffect(1);
-	say(82, 0);
-	say(92, 0, false, 1);
+	if (_finale.oscarNeedsRifle) {
+		say(20, 14, false, 1);
+		if (!_inventory.contains(11)) {
+			say(20, 19);
+		}
+	} else {
+		say(82, 0);
+		say(92, 0, false, 1);
+	}
 	static const DialogueChoice topics[] = {
 		{1, 0, 0, 1, 1, 2, 255}, {1, 0, 0, 2, 2, 3, 255},
 		{1, 0, 3, 3, 3, 5, 255}, {0, 0, 3, 3, 3, 1, 255},
@@ -494,7 +546,7 @@ void Scene8090::enterHouse(bool visitGina) {
 		if (_finale.mediumTests < 3) {
 			_houseDestination = 8420;
 		} else if (!_finale.recordingPlan) {
-			_houseDestination = _restoredContent ? 8420 : 0;
+			_houseDestination = _restoredContent && !pendingGinaUpdate() ? 8420 : 0;
 		} else if (_finale.recordings == 0 || _finale.recordings == 2) {
 			_houseDestination = 8422;
 		} else {
@@ -507,12 +559,21 @@ void Scene8090::enterHouse(bool visitGina) {
 		leaveRoom(_houseDestination);
 		return;
 	}
+	if (_skippingExit) {
+		if (_houseDestination) {
+			leaveRoom(_houseDestination);
+		} else {
+			returnFromHouse();
+		}
+		return;
+	}
 	walkTo(Common::Point(696, 510), 0);
 	deferAction(_finale.oscarAway ? 402 : 401);
 }
 
 void Scene8090::returnFromHouse() {
-	_curtainOpen = true;
+	// Only Oscar's closing animation supplies a moving curtain.
+	_curtainOpen = !_finale.oscarAway;
 	if (!rebuildBackground()) {
 		error("Cannot restore Runaway house entrance");
 	}
@@ -536,18 +597,13 @@ void Scene8090::describeGinaVisit() {
 		say(40, _finale.recordings < 2 ? 4 : 5);
 		return;
 	}
-	byte variation = 0, bit = 0;
-	if (_finale.moneyFound >= 3) {
-		variation = _finale.nunsHabit >= 2 ? 2 : 1;
-		bit = 1 << (variation - 1);
-	} else if (_finale.trailerFound) {
-		variation = 3;
-		bit = 4;
+	const byte variation = pendingGinaUpdate();
+	// Story updates use bits 0..2; the general recovery comment uses bit 3.
+	const byte updateMask = 1 << (variation ? variation - 1 : 3);
+	if (_finale.ginaUpdates & updateMask) {
+		return;
 	}
-	if (_finale.ginaUpdates & bit) {
-		variation = 0;
-	}
-	_finale.ginaUpdates |= bit;
+	_finale.ginaUpdates |= updateMask;
 	say(40, variation);
 }
 

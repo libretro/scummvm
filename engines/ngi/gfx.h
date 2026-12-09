@@ -22,7 +22,12 @@
 #ifndef NGI_GFX_H
 #define NGI_GFX_H
 
+#include "common/hashmap.h"
+#include "common/path.h"
 #include "common/ptr.h"
+
+#include "ngi/gobject.h"
+#include "ngi/vector2.h"
 
 namespace Graphics {
 	struct Surface;
@@ -33,6 +38,8 @@ namespace NGI {
 
 class Phase;
 class Movement;
+class Scene;
+class XmlNode;
 struct PicAniInfo;
 
 typedef Common::Point Dims;
@@ -80,7 +87,27 @@ private:
 	Bitmap operator=(const Bitmap &);
 };
 
+/** CVisibleObject drawing state (+60 rot, +64 mirror, +52/+56 scale, +80..+92 window) */
+struct RenderParams {
+	bool mirror = false;
+	float rotation = 0.0f; // radians, as the XML attribute rot
+	float scaleX = 1.0f;
+	float scaleY = 1.0f;
+	// the part of the texture that is drawn, 0..1 (CGuiProgressBar draws a bar with it)
+	float left = 0.0f;
+	float top = 0.0f;
+	float right = 1.0f;
+	float bottom = 1.0f;
+
+	bool isDefault() const {
+		return !mirror && rotation == 0.0f && scaleX == 1.0f && scaleY == 1.0f && left == 0.0f && top == 0.0f && right == 1.0f && bottom == 1.0f;
+	}
+};
+
 class Texture : public MemoryObject {
+	friend struct XmlCheck;
+	friend class RenderResources;
+
 public:
 	Texture();
 	~Texture() override;
@@ -90,7 +117,21 @@ public:
 
 	bool load(MfcArchive &file) override;
 	void loadPNG(const Common::Path &path, const Dims &sizeHint);
-	void blitTo(Graphics::ManagedSurface &target, const Common::Point &position, bool mirror = false) const;
+	/** file and size of the texture of an XML project, the pixels are read by loadTexture */
+	void setPNG(const Common::Path &path, const Dims &size);
+	/** CRender::LoadTexture: reads the pixels if needed, returns the memory size at count 1 */
+	uint loadTexture();
+	/** CRender::UnloadTexture: frees the pixels when the load count reaches 0 */
+	uint unloadTexture();
+	/** CTexture::GetSizeInMemory: 4 bytes of every pixel */
+	uint getSizeInMemory() const { return 4 * _width * _height; }
+	/** The pixels are there (engine helper; CPhase and CPictureObject answer the pointer) */
+	bool isTextureLoaded() const { return _bitmap != nullptr; }
+	/** CVisibleObject::Render: a texture that is not loaded is loaded before it is drawn */
+	void loadIfNeeded();
+	void blitTo(Graphics::ManagedSurface &target, const Common::Point &position, bool mirror = false, int angle = 0) const;
+	/** CTexture::Render / RenderRotate */
+	void blitTo(Graphics::ManagedSurface &target, const Common::Point &position, const struct RenderParams &params) const;
 	void blitTo(Graphics::ManagedSurface &target, const Common::Rect &source, const Common::Point &position) const;
 	void setAOIDs();
 	virtual void init();
@@ -103,8 +144,13 @@ public:
 	void setAlpha(byte alpha) { _alpha = alpha; }
 
 	Dims getDimensions() const { return Dims(_width, _height); }
+	/** a texture without pixels that only has a size (CGridObject) */
+	void setDimensions(const Dims &size) { _width = size.x; _height = size.y; }
 	bool isPointInside(int x, int y);
-	bool hit(int x, int y);
+	/** minAlpha: XML projects (CTexture::Hit) hit a pixel from this alpha on, 0 = any visible */
+	bool hit(int x, int y, int minAlpha = 0);
+	/** CTexture::Hit (11B480): the alpha at the rounded point is minAlpha or more */
+	bool hitAlpha(float x, float y, uint minAlpha) const;
 	int getColor(int x, int y);
 	int getPixelAtPosEx(int x, int y);
 
@@ -113,6 +159,11 @@ public:
 	void setPaletteData(const Palette &pal);
 
 	void copyMemoryObject2(Texture &src);
+
+	/** CRender::CreateTexture (11BE80): an empty texture, the hit flag is off above 2048 x 590 */
+	static Texture *createSized(int width, int height);
+	/** The texture is in the cache of the render resources, which owns it */
+	bool isCached() const { return _cached; }
 
 	int _x, _y;
 
@@ -123,12 +174,36 @@ protected:
 	int _width;
 	int _height;
 	Common::ScopedPtr<Bitmap> _bitmap;
+	int _loadCount = 0; // CTexture +28
+	bool _hitFlag = true; // CTexture +24: CTexture::Hit and GetColor answer nothing when it is off
+	bool _cached = false; // made by RenderResources::createTexture
+	bool _fileMissing = false; // the file of an XML texture is not there: it is not asked for again
 	int _hasMirroredBitmap;
 	Common::ScopedPtr<MemoryObject2> _memoryObject2;
 	int _alpha;
 	Palette _paletteData;
 
 	void displayPicture();
+};
+
+/** CRenderResources: one texture per path for every user */
+class RenderResources {
+public:
+	~RenderResources();
+
+	/** CRenderResources::CreateTexture (11DA38): a loaded texture gets one more count */
+	Texture *createTexture(const Common::Path &path);
+	/** CRenderResources::GetResourcesCount (11D878): the textures with pixels */
+	uint getResourcesCount() const;
+	/** CRenderResources::GetResourcesSize (11D8AA): 4 bytes of every pixel of those */
+	uint getResourcesSize() const;
+	/** CRenderResources::UnloadAll (11D8E4): every texture loses its pixels and its load count */
+	void unloadAll();
+	/** CRenderResources::Clear (11D91C): deletes the textures */
+	void clear();
+
+private:
+	Common::HashMap<Common::Path, Texture *, Common::Path::Hash> _textures;
 };
 
 class BigPicture : public Texture {
@@ -140,30 +215,99 @@ class BigPicture : public Texture {
 	void render(int x, int y, int style, int angle) override;
 };
 
-class GameObject : public CObject {
+class HitregionObject;
+class MoveToInfo;
+
+class GameObject : public GObject {
   public:
 	int16 _copyId;
 	int _objectFlags;
 	int16 _flags;
 	int16 _id;
 	Common::String _title;
-	int _x;
-	int _y;
-	int _z;
+	float _x;
+	float _y;
+	float _z;
 	int _field_20;
+	/** CGameObject +20 (the XML objects): the scene that made the object */
+	Scene *_scene = nullptr;
+	/** CGameObject +36, XML "locale": the resources are in res_<language> */
+	bool _locale = false;
+
+	// Android CVisibleObject drawing state (CTexture::Render parameters), see RenderParams
+	float _rotation = 0.0f; // radians; XML rot, MoveToRotate, CExit::SetAngle
+	float _scaleX = 1.0f;
+	float _scaleY = 1.0f;
+	float _windowLeft = 0.0f;
+	float _windowTop = 0.0f;
+	float _windowRight = 1.0f;
+	float _windowBottom = 1.0f;
+	int _hitAlpha = 128; // XML hitAlpha: the alpha above which a pixel counts as hit
+	int _filter = 0; // XML filter (0 nearest, 2 linear), no meaning for the software renderer
+	HitregionObject *_hitregion = nullptr; // +108 of CVisibleObject, the XML HITREGION child
+	Common::Array<MoveToInfo *> _moveTo; // +68 of CVisibleObject, the running MOVETO commands
 
   public:
 	GameObject();
+	/** CGameObject::CGameObject (F0484) */
+	explicit GameObject(Scene *scene);
 	GameObject(GameObject *src);
+	~GameObject() override;
+
+	/** CGObject::Init (FE930), CGameObject::Init (EF26C) */
+	virtual void init(const XmlNode &node);
+	/** CVisibleObject::Init (127218) */
+	void initVisible(const XmlNode &node);
+	/** CGameObject::SetXmlData (EEB3C): the flags */
+	void setXmlData(const XmlNode &node) override;
+	/** CVisibleObject::SetXmlData (126B48), the slot of the pictures, animations and selections */
+	void setXmlDataVisible(const XmlNode &node);
 
 	virtual Common::String toXML();
 	bool load(MfcArchive &file) override;
-	void setPos(int x, int y);
+	virtual void setPos(int x, int y); // CVisibleObject::SetPos (vtable slot 80)
+	/** the position as the Windows code reads it (an AniObject answers with its pivot) */
+	virtual int pivotX() const { return static_cast<int>(_x); }
+	virtual int pivotY() const { return static_cast<int>(_y); }
 	void assignCopyId(Common::Array<AniObject *> *lst);
 	void assignCopyId(Common::Array<PictureObject *> *lst);
+	/** CVisibleObject +12: the key of the scene maps, id | copy << 16 */
+	uint getKey() const { return static_cast<uint16>(_id) | (static_cast<uint>(static_cast<uint16>(_copyId)) << 16); }
 	void setFlags(int16 flags) { _flags = flags; }
 	void clearFlags() { _flags = 0; }
 	Common::String getName() { return _title; }
+	/** The Android drawing parameters of this object. */
+	RenderParams getRenderParams(bool mirror = false) const;
+	/** the texture's top left, +40/+44 of CVisibleObject (_x, _y are a pivot) */
+	Common::Point getPosition() const;
+	virtual void setTopLeft(Common::Point topLeft);
+	/** CVisibleObject::SetPos (11F648): the virtual SetPos (slot 20), the z stays */
+	virtual void setPosition(Common::Point pos);
+	virtual void setPositionF(float x, float y);
+	/** CVisibleObject::MoveTo (127BC0) owns the info, Update (127AFE) runs it, StopMoveTo (126D0E) */
+	void moveTo(MoveToInfo *info);
+	void updateMoveTo(uint elapsed);
+	void stopMoveTo();
+	/** CVisibleObject::GetSize: the size of the drawn part of the texture, scale not applied */
+	Common::Point getSize() const;
+	Vector2 getSizeF() const;
+	/** CVisibleObject::GetCenter / SetCenter: the center of the texture window */
+	Common::Point getCenter() const;
+	void setCenter(Common::Point center);
+	/** CVisibleObject::GetCenter (126D3C), SetCenter (126DBC) in floats (>= 201509) */
+	Vector2 getCenterF() const;
+	void setCenterF(float x, float y);
+	/** writes +40, +44 as they are */
+	virtual void setTopLeftF(float x, float y);
+	/** CVisibleObject::IsOnScreenEntirely (127682) / IsOnScreen (12755E) */
+	bool isOnScreenEntirely(const Scene *scene) const;
+	bool isOnScreen(const Scene *scene) const;
+	/** the quad of the texture as drawn (CVisibleObject::GetRect without the rotation) */
+	Common::Rect getBounds() const;
+	/** CVisibleObject::Hit (1277B6) of an object without a hit region */
+	bool hitTextureRect(float x, float y) const;
+	/** CVisibleObject::Hit (1277B6): the hit region, else the rectangle of the texture */
+	virtual bool visibleHit(float x, float y);
 
 	bool getPicAniInfo(PicAniInfo &info);
 	bool setPicAniInfo(const PicAniInfo &info);
@@ -172,38 +316,64 @@ class GameObject : public CObject {
 class PictureObject : public GameObject {
 public:
 	PictureObject();
+	/** CPictureObject::CPictureObject (119E64) */
+	explicit PictureObject(Scene *scene);
 	~PictureObject();
 
 	PictureObject(PictureObject *src);
 
+	/** CPictureObject::Init (11A0E4) */
+	void init(const XmlNode &node) override;
+	/** CVisibleObject::SetXmlData (126B48) */
+	void setXmlData(const XmlNode &node) override { setXmlDataVisible(node); }
+
 	virtual bool load(MfcArchive &file, bool bigPicture);
 	bool load(MfcArchive &file) override { assert(0); return false; } // Disable base class
+	/** CPictureObject::Load / Unload (Android): the result is the size loaded / freed */
+	uint load();
+	uint unload();
+	/** CPictureObject::SetTexture (119E46): the old texture is unloaded first when unloadOld is set */
+	void setTexture(Texture *texture, bool unloadOld);
+	bool isTextureLoaded() const;
 
 	Dims getFullSize() const { return _picture->getDimensions(); }
-	void render();
-	void renderAtPos(int x, int y);
+	void render(Common::Point scroll = Common::Point());
+	/** CVisibleObject::RenderAtPos (1270B8): unscaled is the scale 1, not the scale of the object */
+	void renderAtPos(int x, int y, bool unscaled = false);
 
 	bool setPicAniInfo(const PicAniInfo &picAniInfo);
+	Common::Rect _hitRegion; // XML region in picture coordinates.
 	bool isPointInside(int x, int y);
 	bool hit(int x, int y);
+	bool visibleHit(float x, float y) override;
 	void setOXY2();
 
 	Texture *_picture;
 
 private:
+	bool _ownsTexture = true;
 	Common::Array<GameObject> _pictureObject2List;
 	int _ox2;
 	int _oy2;
 };
 
-class Background : public CObject {
+/** CGridObject (XML GRIDOBJECT): an invisible hit rectangle, found by id (GD_SC3_LIFT, ...) */
+class GridObject : public PictureObject {
+public:
+	/** CGridObject::CGridObject (FF738) */
+	explicit GridObject(Scene *scene);
+	/** CGridObject::Init (FF798) */
+	void init(const XmlNode &node) override;
+};
+
+class Background : public GObject {
 public:
 	/** list items are owned */
 	Common::Array<PictureObject *> _pictureObjects;
 
 	Common::String _bgname;
-	int _x;
-	int _y;
+	float _x;
+	float _y;
 	int16 _messageQueueId;
 	Palette _palette;
 	/** list items are owned */
@@ -217,6 +387,8 @@ public:
 
 	bool load(MfcArchive &file) override;
 	void addPicture(PictureObject *pct);
+	// CScene::AddPicture / AddAni keep the object in the render order list (Scene)
+	virtual void renderableAdded(GameObject *object) {}
 
 	BigPicture *getBigPicture(int x, int y) { return _bigPictureArray[y * _bigPictureXDim + x]; }
 };

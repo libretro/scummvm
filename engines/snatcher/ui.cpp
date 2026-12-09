@@ -33,14 +33,7 @@
 
 namespace Snatcher {
 
-UI::UI(GraphicsEngine *gfx, CmdQueue *que, ResourcePointer *scd, FanTranslationHandler *translator) : _gfx(gfx), _que(que), _scd(scd), _translator(translator), _sceneId(0), _textLineBreak(0),
-	_dialogTextBuffer(nullptr), _textColor(0), _scriptTextResource(nullptr), _scriptCurText(nullptr), _textY(0), _headLineYOffset(0), _sceneTextOffsCur(0), _textLineEnd(0), _sceneInfo(0),
-		_flashLight(), _sceneTextOffsStart(0), _waitCursorFrame(0), _waitCursorAnimDelay(0), _progress(-1), _progress2(-1), _controllerCfg(0), _verbInterfaceMode(0), _verbsInterpreterMode(0),
-			_lastVerbFirstPage(0), _numVerbsFirstPage(0), _numVerbsLastPage(0), _lastVerbLastPage(0), _numVerbsMax(0), _verbsTabCurPage(0), _lastVerbDrawn(0), _verbTextBuffer(nullptr), _sceneTextOffset(0),
-				_scriptVerbsArray(nullptr), _scriptSentenceArray(nullptr), _prevSelectedVerb(0), _selectedVerb(0), _lastHiliteVerb(0), _hiliteVerb(0), _savedHiliteVerb(0), _textInputMarginLeft(0),
-					_videoPhoneMode(0), _textInputColumnCur(0), _textInputColumnMax(0), _textInputCursorState(0), _textInputCursorBlinkCnt(0), _underscoreStr(nullptr), _textInputStr(nullptr),
-						_vkeybPosTotal(0), _vkeybColumnWidth(0), _verbsTabLayoutMap(nullptr), _verbsTabOffsX(0), _verbsTabOffsY(0), _hilitePosX(0), _hilitePosY(0), _vkeybVisible(false) {
-
+UI::UI(GraphicsEngine *gfx, CmdQueue *que, ResourcePointer *scd, FanTranslationHandler *translator) : _gfx(gfx), _que(que), _scd(scd), _translator(translator), _flashLight() {
 	_dialogTextBuffer = new uint8[256]();
 	_verbTextBuffer = new uint8[50]();
 	_underscoreStr = new uint8[12]();
@@ -174,15 +167,15 @@ bool UI::drawVerbs() {
 	if (_progress2 == 0) {
 		if (_gfx->getVerbAreaType()) {
 			_lastVerbFirstPage = 5;
-			_numVerbsFirstPage = 4;
+			_verbIdOffsetLastPage = 4;
 			_numVerbsLastPage = 3;
-			_lastVerbLastPage = 4;
+			_lastPageWrapPos = 4;
 			_numVerbsMax = 6;
 		} else {
 			_lastVerbFirstPage = 6;
-			_numVerbsFirstPage = 5;
+			_verbIdOffsetLastPage = 5;
 			_numVerbsLastPage = 2;
-			_lastVerbLastPage = 3;
+			_lastPageWrapPos = 3;
 			_numVerbsMax = 7;
 		}
 
@@ -219,14 +212,14 @@ bool UI::drawVerbs() {
 			bool sp7 = (_scriptVerbsArray->pos() == 7 && _gfx->getVerbAreaType() != 0);
 			if (sp7) {
 				_numVerbsLastPage = 2;
-				_lastVerbLastPage = 3;
+				_lastPageWrapPos = 3;
 			}
 			if (_scriptVerbsArray->pos() == 8 || sp7) {
 				_verbsTabCurPage = 1;
 				if (_scriptSentenceArray->pos() == 0) {
 					if (_lastVerbFirstPage <= _prevSelectedVerb) {
 						_verbsTabCurPage = 2;
-						_prevSelectedVerb -= _numVerbsFirstPage;
+						_prevSelectedVerb -= _verbIdOffsetLastPage;
 					}
 				}
 			}
@@ -353,7 +346,7 @@ bool UI::drawVerbs() {
 	return true;
 }
 
-bool UI::verbsTabInputPrompt(const SnatcherEngine::Input &input) {
+bool UI::verbsTabInputPrompt(const InputState &input) {
 	assert (_progress2 >= 100);
 	if (_verbsInterpreterMode == 2) {
 		if (_progress2 & 0x80) {
@@ -645,7 +638,7 @@ bool UI::waitWithCursorAnim(uint16 inputFlags) {
 	(drw + 2).writeUINT32(frm);
 	(drw + 12).writeUINT32(frm + 4);
 
-	_gfx->enqueueDrawCommands(drw);
+	_gfx->enqueueDrawCommands(Common::move(drw));
 
 	_waitCursorFrame += 2;
 	_waitCursorAnimDelay = s[1];
@@ -669,7 +662,7 @@ uint8 UI::drawVerb(uint8 id) {
 			_que->writeUInt32(MemMapping::MEM_VERBDATA_00);
 			return 0x80;
 		} else {
-			id += _numVerbsFirstPage;
+			id += _verbIdOffsetLastPage;
 		}
 	}
 
@@ -762,7 +755,7 @@ void UI::verbSelect2setResult() {
 	_selectedVerb = (i == _scriptVerbsArray->size()) ? 1 : i + 1;
 }
 
-void UI::verbsTabHandleInput(const SnatcherEngine::Input &input) {
+void UI::verbsTabHandleInput(const InputState &input) {
 	if (_progress2 & 0x100) {
 		if (_verbInterfaceMode < 2)
 			drawHiliteVerb(1);
@@ -847,7 +840,7 @@ void UI::verbsTabHandleInput(const SnatcherEngine::Input &input) {
 						continue;
 					}
 				}
-				if ((_hiliteVerb == _lastVerbDrawn) || (_verbsTabCurPage == 2 && _hiliteVerb == _lastVerbLastPage)) {
+				if ((_hiliteVerb == _lastVerbDrawn) || (_verbsTabCurPage == 2 && _hiliteVerb == _lastPageWrapPos)) {
 					_hiliteVerb = 0;
 					if (_verbsTabCurPage) {
 						if (_verbsTabCurPage == 1)
@@ -872,22 +865,23 @@ void UI::verbsTabHandleInput(const SnatcherEngine::Input &input) {
 
 		uint8 in = input.singleFrameControllerFlagsRemapped;
 
-		if (in & 1) {
-			for (int cr = _vkeybPosTotal - _vkeybColumnWidth; verbsTabMoveHilite(cr); )
-				cr -= _vkeybColumnWidth;
-
-		} else if (in & 2) {
-			for (int cr = _vkeybPosTotal + _vkeybColumnWidth; verbsTabMoveHilite(cr); )
-				cr += _vkeybColumnWidth;
-
-		} else if (in & 8) {
-			for (int cr = _vkeybPosTotal + 1; verbsTabMoveHilite(cr); )
-				++cr;
-
-		} else if (in & 4) {
-			for (int cr = _vkeybPosTotal - 1; verbsTabMoveHilite(cr); )
-				--cr;
-
+		if (in & 0x0F) {		
+			if (in & 1) {
+				for (int cr = _vkeybPosTotal - _vkeybColumnWidth; verbsTabMoveHilite(cr);)
+					cr -= _vkeybColumnWidth;
+			}
+			if (in & 8) {
+				for (int cr = _vkeybPosTotal + 1; verbsTabMoveHilite(cr); )
+					++cr;
+			}
+			if (in & 4) {
+				for (int cr = _vkeybPosTotal - 1; verbsTabMoveHilite(cr);)
+					--cr;
+			}
+			if (in & 2) {
+				for (int cr = _vkeybPosTotal + _vkeybColumnWidth; verbsTabMoveHilite(cr);)
+					cr += _vkeybColumnWidth;
+			}
 		} else if (in & 0x10) {
 			virtKeybBackspace();
 		} else if ((_videoPhoneMode == 0) && (in & 0x80)) {
@@ -987,7 +981,7 @@ void UI::verbSelect() {
 	_selectedVerb = _hiliteVerb + 1;
 
 	if (_verbsTabCurPage == 2)
-		_selectedVerb += _numVerbsFirstPage;
+		_selectedVerb += _verbIdOffsetLastPage;
 
 	if (_scriptSentenceArray->pos() == 0)
 		_prevSelectedVerb = _selectedVerb - 1;

@@ -59,14 +59,15 @@ void Scene6370::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport
 		if (_sushiPose == 79) {
 			frame += MIN<uint>(8, (_now - _sushiTick) / 80);
 		} else if (_sushiPose == 63 && speaker()) {
-			frame += speechFrame();
+			// Native 0x4fdee0 repeats the six mouths for the closed-eye set.
+			frame += speechFrame() % 6;
 		}
 		_sushiAnimation.draw(viewport, frame, _camera.x, -_camera.y);
 	}
 }
 
 float Scene6370::actorHeight() const {
-	return _position.y * 0.634920657f - 221.190475f;
+	return _position.y < 624 ? 175 : _position.y * 0.634920657f - 221.190475f;
 }
 
 void Scene6370::setupActorDepth(RunawayActor::RenderParams &params) const {

@@ -21,6 +21,7 @@
 
 
 #include "snatcher/graphics.h"
+#include "snatcher/input.h"
 #include "snatcher/saveload.h"
 #include "snatcher/script.h"
 #include "snatcher/snatcher.h"
@@ -47,12 +48,15 @@ SaveLoadManager::SaveLoadManager(SnatcherEngine *vm) : _vm(vm), _pendingSaveLoad
 	ConfMan.registerDefault("lightgun_usage", false);
 	ConfMan.registerDefault("lightgun_biasX", 0);
 	ConfMan.registerDefault("lightgun_biasY", 0);
+	ConfMan.registerDefault("mouse_control", false);
 }
 
 SaveLoadManager::~SaveLoadManager() {
 }
 
 void SaveLoadManager::loadSettings(Config &config) {
+	if (ConfMan.hasKey("mouse_control"))
+		config.mouseControl = ConfMan.getBool("mouse_control") ? 1 : 0;
 	if (ConfMan.hasKey("controller_conf"))
 		config.controllerSetup = ConfMan.getInt("controller_conf");
 	if (ConfMan.hasKey("disable_stereo"))
@@ -70,6 +74,7 @@ void SaveLoadManager::loadSettings(Config &config) {
 }
 
 void SaveLoadManager::saveSettings(const Config &config) {
+	ConfMan.setBool("mouse_control", config.mouseControl != 0);
 	ConfMan.setInt("controller_conf", config.controllerSetup);
 	ConfMan.setBool("disable_stereo", config.disableStereo != 0);
 	ConfMan.setBool("lightgun_usage", config.useLightGun != 0);
@@ -203,7 +208,7 @@ void SaveLoadManager::loadState(int slot, GameState &state) {
 	Common::InSaveFile *in = openFileForLoading(slot, state, header);
 
 	_vm->_keyRepeat = in->readByte();
-	_vm->_enableLightGun = in->readByte();
+	_vm->enableLightGun(in->readByte());
 
 	state.phase = in->readSint16BE();
 	state.updateFlags = in->readSint16BE();
@@ -216,6 +221,7 @@ void SaveLoadManager::loadState(int slot, GameState &state) {
 	state.modPhaseSub = in->readSint16BE();
 	state.modPhaseTop = in->readSint16BE();
 	state.prologue = in->readSint16BE();
+	state.aseq = 0;
 
 	SaveFlags flags = static_cast<SaveFlags>(in->readUint16BE());
 
@@ -252,7 +258,7 @@ void SaveLoadManager::saveState(int slot, GameState &state, SaveFlags flags) {
 	Common::OutSaveFile *out = openFileForSaving(slot, _desc, state);
 
 	out->writeByte(_vm->_keyRepeat);
-	out->writeByte(_vm->_enableLightGun);
+	out->writeByte(_vm->_lightGunEnabled);
 
 	out->writeSint16BE(state.phase);
 	out->writeSint16BE(state.updateFlags);
@@ -299,7 +305,7 @@ void SaveLoadManager::checkSceneSpecificSaveDataNeed(const GameState &state, Sav
 	const uint16 extDataNeedScenes[] = { 0x0F02 };
 
 	if (Common::find(extDataNeedScenes, &extDataNeedScenes[ARRAYSIZE(extDataNeedScenes)], state.script.curGfxScript) != &extDataNeedScenes[ARRAYSIZE(extDataNeedScenes)])
-		flags = static_cast<SaveFlags>(flags | kFlagNeedAnimExtData);
+		flags = flags | kFlagNeedAnimExtData;
 }
 
 Common::SeekableReadStream *SaveLoadManager::openFileForLoading(int slot, GameState &state, SaveHeader &header) {

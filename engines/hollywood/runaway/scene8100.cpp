@@ -28,6 +28,8 @@
 namespace Hollywood {
 namespace {
 
+const byte kGinaPostRecordingVisit = 1 << 4;
+
 // Walking sequences alternate with idle, speech and blink poses at 20, 80 and 150.
 const byte kDoritaFrames[] = {
 	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15, 15, 15, 15,
@@ -157,10 +159,8 @@ void Scene8100::advanceCustomGameplayLoop(uint32 delta) {
 			_movingDorita = false;
 			_doritaStep = _doritaIdle;
 		}
-	} else if (speaker()) {
+	} else if (speaker() || _blink) {
 		_blink = 0;
-	} else if (_blink) {
-		_blink = _blink == 6 ? 0 : _blink + 1;
 	} else if (!_random.getRandomNumber(14)) {
 		_blink = 1;
 	}
@@ -188,7 +188,7 @@ void Scene8100::draw() {
 void Scene8100::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) {
 	uint step = _doritaStep;
 	if (!_movingDorita) {
-		step += speaker() ? speechFrame() % 6 : _blink ? 5 + _blink : 0;
+		step += speaker() ? speechFrame() : _blink ? 6 : 0;
 	}
 	_dorita.draw(viewport, kDoritaFrames[step], _camera.x, -_camera.y);
 }
@@ -377,6 +377,7 @@ void Scene8100::startDoritaConversation() {
 	memcpy(_dialogue[20], medium, sizeof(medium));
 	_dialogue[0][1].enabled = _finale.mediumTests < 3 && !_finale.mediumDiscussed;
 	_dialogue[0][2].enabled = _finale.mediumTests < 3 && _finale.mediumDiscussed;
+	_dialogue[0][3].enabled = !_restoredContent || !(_finale.ginaUpdates & kGinaPostRecordingVisit);
 	_dialogue[0][5].enabled = _finale.mediumTests >= 3 && !_finale.trailerFound;
 	_dialogue[20][3].enabled = _finale.mediumTests < 2;
 }
@@ -424,7 +425,7 @@ void Scene8100::startPrayers() {
 void Scene8100::leaveHouse() {
 	uint16 destination = 8091;
 	if (_visitingGina) {
-		if (_finale.mediumTests < 3 || (_restoredContent && !_finale.recordingPlan)) {
+		if (_finale.mediumTests < 3 || (_restoredContent && !_finale.recordingPlan && !pendingGinaUpdate())) {
 			destination = 8420;
 		} else if (_finale.recordingPlan && (_finale.recordings == 0 || _finale.recordings == 2)) {
 			destination = 8422;
@@ -437,6 +438,9 @@ void Scene8100::leaveHouse() {
 	}
 	_finale.doritaMet = 1;
 	_finale.ginaVisitPending = _visitingGina && destination == 8091;
+	if (_restoredContent && _finale.ginaVisitPending && (_finale.recordings & 1)) {
+		_finale.ginaUpdates |= kGinaPostRecordingVisit;
+	}
 	walkTo(Common::Point(0, _visitingGina ? 428 : 599), 5);
 	if (_visitingGina) {
 		moveDorita(40, 70, 80);

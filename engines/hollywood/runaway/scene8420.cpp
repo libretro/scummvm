@@ -80,6 +80,8 @@ void Scene8420::runCustomEntrySequence() {
 		_dreaming = true;
 		startNightmareMovement(0, 37, 420);
 	} else {
+		_position = Common::Point(1123, 450);
+		_walkPath.reset(_position);
 		walkTo(Common::Point(851, 480), 5, true);
 		deferAction(400);
 	}
@@ -92,7 +94,16 @@ void Scene8420::update(uint32 now, int scrollDirection, bool inventoryOpen) {
 }
 
 void Scene8420::updateNightmareAudio() {
-	if (!_screaming || _audio.effectPlaying(1)) {
+	if (!_screaming) {
+		return;
+	}
+	// Gina closes her mouth once Brian has woken her and let go of her arms.
+	if (_film == kNightmare && _sequence.movieFrame() >= 145) {
+		_screaming = false;
+		_audio.stopEffect(1);
+		return;
+	}
+	if (_audio.effectPlaying(1)) {
 		return;
 	}
 	byte variation;
@@ -110,8 +121,9 @@ void Scene8420::advanceCustomGameplayLoop(uint32 delta) {
 		const int change = 1 + _random.getRandomNumber(4);
 		_ambientFrame[1] = CLIP<int>(_ambientFrame[1] + (_random.getRandomBit() ? change : -change), 0, 29);
 	}
-	while (_now - _ginaTick >= 80) {
-		_ginaTick += 80;
+	const uint frameDuration = _dreaming ? 60 : 80;
+	while (_now - _ginaTick >= frameDuration) {
+		_ginaTick += frameDuration;
 		if (_dreaming) {
 			if (_nightmareMoving) {
 				_ginaFrame = MIN<byte>(_nightmareLast, _ginaFrame + 1);
@@ -131,6 +143,10 @@ void Scene8420::advanceCustomGameplayLoop(uint32 delta) {
 }
 
 bool Scene8420::updateCustomSequence() {
+	// Brian pauses for two 50 ms speech ticks before each rehearsal quotation.
+	if ((_roomAction == 432 || _roomAction == 434) && _now - _actionStarted < 100) {
+		return true;
+	}
 	if (_nightmareMoving) {
 		return true;
 	}
@@ -213,18 +229,12 @@ void Scene8420::startNightmareMovement(byte first, byte last, uint16 nextAction)
 RunawayRoomScene::ActionResult Scene8420::dispatchCustomSceneAction(uint16 action) {
 	switch (action) {
 	case 400: // Greet Gina from the bedroom entrance.
-		say(40, (_finale.ginaVisited || _finale.seanceComplete) ? 11 : 0);
-		deferAction(401);
-		break;
-	case 401: // Let Gina finish moving her injured leg before answering.
 		_waitingForGina = true;
+		say(40, (_finale.ginaVisited || _finale.seanceComplete) ? 11 : 0);
 		deferAction(402);
 		break;
-	case 402: // Gina recognizes Brian.
+	case 402: // Approach the bed while Gina greets Brian.
 		say(50, (_finale.ginaVisited || _finale.seanceComplete) ? 11 : 0, false, 1);
-		deferAction(403);
-		break;
-	case 403: // Walk over to the bed.
 		walkTo(Common::Point(462, 505), 5, true);
 		deferAction(404);
 		break;
@@ -294,15 +304,26 @@ RunawayRoomScene::ActionResult Scene8420::dispatchCustomSceneAction(uint16 actio
 			{S::kMusic, 16, 100, 1}, {S::kEnd}
 		};
 		_film = kNightmare;
-		_sequence.start(nightmare, _text, _now, 'H');
+		_sequence.start(nightmare, _text, _now, 'H', true);
 		break;
 	}
 	case 423: // Reassure Gina, explain the recording, and rehearse her accusation.
 		exchange(43, 0, 1);
 		say(43, 2);
+		deferAction(431);
+		break;
+	case 431: // Pause before reading the accusation.
+	case 433: // Pause before repeating it for Gina's rehearsal.
+		_actionStarted = _now;
+		deferAction(action + 1);
+		break;
+	case 432: // Read the accusation and ask Gina to rehearse it.
 		say(43, 3);
 		say(53, 2, false, 1);
 		say(43, 4);
+		deferAction(433);
+		break;
+	case 434: // Repeat the accusation and coach Gina through her attempts.
 		say(43, 3);
 		say(53, 3, false, 1);
 		say(43, 5);
@@ -317,14 +338,14 @@ RunawayRoomScene::ActionResult Scene8420::dispatchCustomSceneAction(uint16 actio
 		deferAction(425);
 		break;
 	case 425: // Take out the recorder and press the record button.
-		beginRoomAnimationRange(425, 17, 53, 0, 22);
+		beginRoomAnimationRange(425, 17, 53, 0, 22, true, 60);
 		break;
 	case 1425: // Record Gina's line while Brian holds the recorder.
 		say(53, 5, false, 1);
 		holdRoomAnimation(426, 17, 53, 22);
 		break;
 	case 1426: // Stop recording and put the recorder away.
-		beginRoomAnimationRange(427, 17, 53, 28, 52);
+		beginRoomAnimationRange(427, 17, 53, 28, 52, true, 60);
 		break;
 	case 1427: // Keep Gina's recording alongside any recording of Gustav.
 		_finale.recordings |= 1;
@@ -336,12 +357,13 @@ RunawayRoomScene::ActionResult Scene8420::dispatchCustomSceneAction(uint16 actio
 			say(43, i);
 			say(53, i - 2, false, 1);
 		}
+		_finale.ginaVisitPending = 1;
 		_destination = 8091;
 		deferAction(430);
 		break;
 	case 430: // Leave Gina resting and return to the house or the street.
 		_ginaFrame = 0;
-		walkTo(Common::Point(1023, 450), 3, true);
+		walkTo(Common::Point(1123, 450), 3, true);
 		leaveRoom(_destination);
 		break;
 	default:

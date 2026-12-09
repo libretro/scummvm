@@ -1,36 +1,190 @@
 MODULE := engines/ngi
 
 MODULE_OBJS = \
-	android.o \
 	anihandler.o \
+	basesettings.o \
 	behavior.o \
 	console.o \
-	floaters.o \
+	debugger.o \
+	determinism.o \
+	dialogcontroller.o \
+	fader.o \
 	font.o \
 	gameloader.o \
 	gfx.o \
+	gobject.o \
+	guimanager.o \
+	guitextfield.o \
 	init.o \
 	input.o \
 	interaction.o \
 	inventory.o \
-	lift.o \
 	messagehandlers.o \
+	messagequeuebuilder.o \
 	messages.o \
 	metaengine.o \
 	modal.o \
 	motion.o \
+	movetoinfo.o \
+	movieplayer.o \
 	ngi.o \
 	ngiarchive.o \
+	objectbuilder.o \
+	pathmanager.o \
+	physdraw.o \
+	physgeom.o \
+	physics.o \
+	physjoint.o \
+	preloadmanager.o \
+	region.o \
+	saveext.o \
+	savefiles.o \
 	scene.o \
-	scenes.o \
+	scenecontroller.o \
+	sceneobjects.o \
 	sound.o \
 	stateloader.o \
 	statesaver.o \
 	statics.o \
 	utils.o \
-	fullpipe/sceneChapter.o \
-	fullpipe/sceneIntro.o \
-	fullpipe/sceneIntroDemo.o \
+	xmlnode.o \
+	xmlproject.o \
+	xmlwriter.o \
+	zcontroller.o \
+	box2d/Collision/Shapes/b2ChainShape.o \
+	box2d/Collision/Shapes/b2CircleShape.o \
+	box2d/Collision/Shapes/b2EdgeShape.o \
+	box2d/Collision/Shapes/b2PolygonShape.o \
+	box2d/Collision/b2BroadPhase.o \
+	box2d/Collision/b2CollideCircle.o \
+	box2d/Collision/b2CollideEdge.o \
+	box2d/Collision/b2CollidePolygon.o \
+	box2d/Collision/b2Collision.o \
+	box2d/Collision/b2Distance.o \
+	box2d/Collision/b2DynamicTree.o \
+	box2d/Collision/b2TimeOfImpact.o \
+	box2d/Common/b2BlockAllocator.o \
+	box2d/Common/b2Draw.o \
+	box2d/Common/b2Math.o \
+	box2d/Common/b2Settings.o \
+	box2d/Common/b2StackAllocator.o \
+	box2d/Common/b2Timer.o \
+	box2d/Dynamics/Contacts/b2ChainAndCircleContact.o \
+	box2d/Dynamics/Contacts/b2ChainAndPolygonContact.o \
+	box2d/Dynamics/Contacts/b2CircleContact.o \
+	box2d/Dynamics/Contacts/b2Contact.o \
+	box2d/Dynamics/Contacts/b2ContactSolver.o \
+	box2d/Dynamics/Contacts/b2EdgeAndCircleContact.o \
+	box2d/Dynamics/Contacts/b2EdgeAndPolygonContact.o \
+	box2d/Dynamics/Contacts/b2PolygonAndCircleContact.o \
+	box2d/Dynamics/Contacts/b2PolygonContact.o \
+	box2d/Dynamics/Joints/b2DistanceJoint.o \
+	box2d/Dynamics/Joints/b2FrictionJoint.o \
+	box2d/Dynamics/Joints/b2GearJoint.o \
+	box2d/Dynamics/Joints/b2Joint.o \
+	box2d/Dynamics/Joints/b2MouseJoint.o \
+	box2d/Dynamics/Joints/b2PrismaticJoint.o \
+	box2d/Dynamics/Joints/b2PulleyJoint.o \
+	box2d/Dynamics/Joints/b2RevoluteJoint.o \
+	box2d/Dynamics/Joints/b2RopeJoint.o \
+	box2d/Dynamics/Joints/b2WeldJoint.o \
+	box2d/Dynamics/Joints/b2WheelJoint.o \
+	box2d/Dynamics/b2Body.o \
+	box2d/Dynamics/b2ContactManager.o \
+	box2d/Dynamics/b2Fixture.o \
+	box2d/Dynamics/b2Island.o \
+	box2d/Dynamics/b2World.o \
+	box2d/Dynamics/b2WorldCallbacks.o \
+	box2d/Rope/b2Rope.o \
+	debugger/frametimes.o \
+	debugger/loaddump.o \
+	debugger/physicstest.o \
+	debugger/testmode.o \
+	debugger/xmlcheck.o \
+	fullpipe/floaters.o \
+	fullpipe/lift.o \
+	fullpipe/mobile/achievementcontroller.o \
+	fullpipe/mobile/achievements.o \
+	fullpipe/mobile/achievementscontroller.o \
+	fullpipe/mobile/achievementspage.o \
+	fullpipe/mobile/arcadeinterface.o \
+	fullpipe/mobile/catalog.o \
+	fullpipe/mobile/chaptercontroller.o \
+	fullpipe/mobile/chaptermanager.o \
+	fullpipe/mobile/confirmationdlg.o \
+	fullpipe/mobile/controllerhelpers.o \
+	fullpipe/mobile/creditscontroller.o \
+	fullpipe/mobile/debugcontroller.o \
+	fullpipe/mobile/exitmanager.o \
+	fullpipe/mobile/finalflic.o \
+	fullpipe/mobile/fpcontroller.o \
+	fullpipe/mobile/fpguicontroller.o \
+	fullpipe/mobile/fpobjectbuilder.o \
+	fullpipe/mobile/help.o \
+	fullpipe/mobile/helpwindow.o \
+	fullpipe/mobile/highlight.o \
+	fullpipe/mobile/hintmanager.o \
+	fullpipe/mobile/hypertext.o \
+	fullpipe/mobile/introcontroller.o \
+	fullpipe/mobile/inventorycontroller.o \
+	fullpipe/mobile/liftcontroller.o \
+	fullpipe/mobile/mainmenucontroller.o \
+	fullpipe/mobile/map.o \
+	fullpipe/mobile/mapwindowcontroller.o \
+	fullpipe/mobile/noactionlogger.o \
+	fullpipe/mobile/notebook.o \
+	fullpipe/mobile/objhelper.o \
+	fullpipe/mobile/platformservices.o \
+	fullpipe/mobile/savesections.o \
+	fullpipe/mobile/sc01controller.o \
+	fullpipe/mobile/sc02controller.o \
+	fullpipe/mobile/sc03controller.o \
+	fullpipe/mobile/sc04controller.o \
+	fullpipe/mobile/sc05controller.o \
+	fullpipe/mobile/sc06controller.o \
+	fullpipe/mobile/sc07controller.o \
+	fullpipe/mobile/sc08controller.o \
+	fullpipe/mobile/sc09controller.o \
+	fullpipe/mobile/sc10controller.o \
+	fullpipe/mobile/sc11controller.o \
+	fullpipe/mobile/sc12controller.o \
+	fullpipe/mobile/sc13controller.o \
+	fullpipe/mobile/sc14controller.o \
+	fullpipe/mobile/sc15controller.o \
+	fullpipe/mobile/sc16controller.o \
+	fullpipe/mobile/sc17controller.o \
+	fullpipe/mobile/sc18controller.o \
+	fullpipe/mobile/sc19controller.o \
+	fullpipe/mobile/sc20controller.o \
+	fullpipe/mobile/sc21controller.o \
+	fullpipe/mobile/sc22controller.o \
+	fullpipe/mobile/sc23controller.o \
+	fullpipe/mobile/sc24controller.o \
+	fullpipe/mobile/sc25controller.o \
+	fullpipe/mobile/sc26controller.o \
+	fullpipe/mobile/sc27controller.o \
+	fullpipe/mobile/sc28controller.o \
+	fullpipe/mobile/sc29controller.o \
+	fullpipe/mobile/sc30controller.o \
+	fullpipe/mobile/sc31controller.o \
+	fullpipe/mobile/sc32controller.o \
+	fullpipe/mobile/sc33controller.o \
+	fullpipe/mobile/sc34controller.o \
+	fullpipe/mobile/sc35controller.o \
+	fullpipe/mobile/sc36controller.o \
+	fullpipe/mobile/sc37controller.o \
+	fullpipe/mobile/sc38controller.o \
+	fullpipe/mobile/scenecontrollers.o \
+	fullpipe/mobile/scfinalcontroller.o \
+	fullpipe/mobile/scoptionscontroller.o \
+	fullpipe/mobile/settings.o \
+	fullpipe/mobile/splashscreen.o \
+	fullpipe/mobile/statemanager.o \
+	fullpipe/mobile/taskmanager.o \
+	fullpipe/mobile/tremble.o \
+	fullpipe/mobile/tutorialcontroller.o \
+	fullpipe/mobile/tutorialmanager.o \
+	fullpipe/mobile/waitscreen.o \
 	fullpipe/scene01.o \
 	fullpipe/scene02.o \
 	fullpipe/scene03.o \
@@ -68,8 +222,16 @@ MODULE_OBJS = \
 	fullpipe/scene36.o \
 	fullpipe/scene37.o \
 	fullpipe/scene38.o \
+	fullpipe/sceneDbg.o \
 	fullpipe/sceneFinal.o \
-	fullpipe/sceneDbg.o
+	fullpipe/sceneIntro.o \
+	fullpipe/sceneIntroDemo.o \
+	fullpipe/scenes.o
+
+ifdef USE_IMGUI
+MODULE_OBJS += \
+	debugger/debugtools.o
+endif
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_NGI), DYNAMIC_PLUGIN)

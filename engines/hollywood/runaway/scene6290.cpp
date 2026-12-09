@@ -34,8 +34,8 @@ const Common::Point kMotorcycleSoundPosition(1081, 200);
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{0, 537, 5, {301, 302}, {0, 3}, {-100, 537}, 7}, // 1: Crater.
-	{1739, 442, 3, {303, 304}, {0, 3}, {1839, 442}, 5}, // 2: Trail.
+	{0, 537, 5, {301, 302}, {0, 3}, {-100, 537}, 7, false, false, true}, // 1: Crater.
+	{1739, 442, 3, {303, 304}, {0, 3}, {1839, 442}, 5, false, false, true}, // 2: Trail.
 	{440, 556, 7, {305, 306}, {0, 1}, {479, 468}}, // 3: Panel of buttons.
 	{607, 549, 7, {307, 308}, {0, 0}, {612, 506}}, // 4: Switch.
 	{1133, 434, 0, {309, 310}, {0, 0}, {1068, 422}}, // 5: Motorcycle.
@@ -243,6 +243,12 @@ void Scene6290::findWalkPath(Common::Point target) {
 	walkTown(target);
 }
 
+void Scene6290::setCameraX(int x) {
+	// Native 0x4ec036 locks this sequence to the leftmost 1024 pixels;
+	// Joshua's walk frames are already clipped to that view.
+	RunawayRoomScene::setCameraX(_roomAction >= 442 && _roomAction <= 446 ? 0 : x);
+}
+
 Common::U32String Scene6290::hotspotName(byte id) const {
 	if (_keyboard) {
 		return actionCaption(id, kVerbUse, 0);
@@ -263,7 +269,15 @@ void Scene6290::drawCustomForegroundComposite(Graphics::ManagedSurface &viewport
 }
 
 void Scene6290::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) {
-	if (!_town.joshuaGone && !_joshuaDown && !(_joshuaAnimating && drawingRoomAnimation())) {
+	if (_portalActive) {
+		const uint step = (_now - _portalStarted) / 80;
+		// Native 0x4fb4e0 opens once, then repeats frames 17 through 82.
+		_portalAnimation.draw(viewport, step < 83 ? step : 17 + (step - 83) % 66, _camera.x, 0);
+	}
+	// Native 0x4e4ad0 draws Joshua before the machine and its drive belt.
+	if (_joshuaAnimating && !_actionHidesActor && drawingRoomAnimation()) {
+		RunawayRoomScene::drawRoomAnimation(viewport);
+	} else if (!_town.joshuaGone && !_joshuaDown) {
 		_joshuaAnimation.draw(viewport, _joshuaTalking && speaker() ? 6 + speechFrame() % 6 : _joshuaFrame, _camera.x, 0);
 	}
 	const bool running = _town.machinePowered && !_town.joshuaGone;
@@ -303,6 +317,12 @@ void Scene6290::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport
 		_lightsAnimation.draw(viewport, light, _camera.x, 0);
 		_keyboardBrian.draw(viewport, brian, _camera.x, 0);
 		_keyboardButtons.draw(viewport, button, _camera.x, 0);
+	}
+}
+
+void Scene6290::drawRoomAnimation(Graphics::ManagedSurface &viewport) {
+	if (!_joshuaAnimating || _actionHidesActor) {
+		RunawayRoomScene::drawRoomAnimation(viewport);
 	}
 }
 
@@ -499,10 +519,9 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 	case 1470: // Find the mining light and rope in the tent.
 		if (!_town.campingGearTaken) {
 			say(10, 2);
-			_inventory.add(18);
-			_inventory.add(19);
+			addInventoryItem(18);
+			pickUp(19, 10, 3);
 			_town.campingGearTaken = 1;
-			say(10, 3);
 		} else {
 			say(10, 5);
 		}
@@ -523,11 +542,30 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 		leaveTownRoom(6350);
 		break;
 	case 309: // Examine the motorcycle before or after the repair.
-		say(7, _town.joshuaGone ? 2 : _town.machinePowered ? 3 : _town.fuelNeeded);
+		if (_town.motorcycleRefilled || (_town.machinePowered && !_town.joshuaGone)) {
+			say(7, 3);
+		} else {
+			say(7, _town.joshuaGone ? 2 : _town.fuelNeeded);
+		}
 		break;
 	case 310: // Try to start the motorcycle, or explain why Brian cannot take it.
 		if (_town.joshuaGone) {
-			say(8, 2);
+			if (!_town.motorcycleRefilled) {
+				say(8, 2);
+			} else if (_restoredContent) {
+				// Keep the Joshua explanation after refilling, without the empty-tank claim.
+				SceneSpeechCue speech = _text.stageCue(8, 2);
+				if (speech.continuationCount > 1) {
+					++speech.textRecordId;
+					if (speech.voiceSampleId)
+						++speech.voiceSampleId;
+					--speech.continuationCount;
+				}
+				say(_text, speech, false);
+			} else {
+				say(20, 0, true);
+				say(14, 0, true);
+			}
 			deferTownAction(433);
 		} else {
 			say(8, _town.machinePowered ? 4 : _town.fuelNeeded);
@@ -698,28 +736,28 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 		walkTo(Common::Point(607, 549), 7, true);
 		_joshuaAnimating = true;
 		beginRoomAnimation(442, 29, 113, nullptr, 0, false);
+		_actionParallel = true;
+		setCameraX(0);
 		break;
 	case 1442: // Start the motorcycle and engage the machine.
 		setJoshuaAnimation(29, 113);
 		_joshuaFrame = 112;
-		_audio.playEffect(77, 70, 1);
+		_audio.playEffectAt(77, kMotorcycleSoundPosition, 70, 1);
 		beginRoomAnimation(443, 27, 27);
 		break;
 	case 1443: // The repaired communication machine is powered.
 		_town.machinePowered = 1;
 		_audio.playEffectAt(78, kMotorcycleSoundPosition, 70, 1, true);
 		say(25, 10);
-		_joshuaAnimating = true;
-		beginRoomAnimationRange(444, 30, 189, 0, 150, false);
+		deferTownAction(445);
 		return kBackgroundChanged;
-	case 1444: // Joshua stops to call out to Brian on the way back.
-		say(25, 11, false, 1);
-		holdRoomAnimation(445, 30, 189, 150, false);
+	case 445: // Brian and Joshua return to their conversation together.
+		walkTo(Common::Point(440, 556), 7, true);
+		_joshuaAnimating = true;
+		beginRoomAnimationRange(444, 30, 189, 0, 187, false);
+		_actionParallel = true;
 		break;
-	case 1445: // Joshua returns to his place by the keyboard.
-		beginRoomAnimationRange(446, 30, 189, 151, 188, false);
-		break;
-	case 1446: // Joshua explains the five-note combination and the rule against repeats.
+	case 1444: // Joshua explains the five-note combination and the rule against repeats.
 		setJoshuaAnimation(10, 131);
 		_joshuaTalking = true;
 		for (uint i = 12; i <= 18; ++i) {
@@ -735,6 +773,9 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 	case 1450: // Brian takes his place at the keyboard.
 		_joshuaDown = true;
 		walkTo(Common::Point(419, 527), 1, true);
+		deferTownAction(447);
+		break;
+	case 447: // Joshua calls up once Brian has reached the keyboard.
 		say(30, 0, false, 1);
 		deferTownAction(452);
 		break;
@@ -757,6 +798,10 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 		}
 		break;
 	case 460: // Approach the crater as the dimensional door opens.
+		if (!_portalAnimation.load(_archive, 31, 83))
+			error("Cannot load Runaway dimensional door animation");
+		_portalStarted = _now;
+		_portalActive = true;
 		_audio.playMusic(23, false);
 		walkTo(Common::Point(212, 471), 0, true);
 		deferTownAction(461);
@@ -873,6 +918,7 @@ RunawayRoomScene::ActionResult Scene6290::dispatchCustomSceneAction(uint16 actio
 }
 
 void Scene6290::finishCustomFilm() {
+	_portalActive = false;
 	deferTownAction(463);
 }
 
@@ -892,14 +938,14 @@ void Scene6290::handleAnimationFrameHook() {
 		const byte frame = _actionFrames[_actionStep];
 		if (frame == 62 || frame == 83) {
 			say(0, frame == 62 ? 2 : 3, false, 1);
-			_actionHoldSpeech = _actionLoopSpeech = true;
-		} else if (_actionStep == _actionFrames.size() - 1) {
-			_actionLoopSpeech = false;
+			_actionParallel = true;
 		}
 	} else if (_roomAction == 440 || _roomAction == 540) {
 		if (_actionStep == 11 || _actionStep == 33 || _actionStep == 106) {
 			_audio.playEffect(_actionStep == 11 ? 35 : _actionStep == 33 ? 36 : 37, 80);
 		}
+	} else if (_roomAction == 444 && _actionStep == 150) {
+		say(25, 11, false, 1);
 	} else if (_roomAction == 443 && _actionStep == 16) {
 		_audio.playEffect(38);
 	} else if (_roomAction == 470 && _actionStep == 11) {

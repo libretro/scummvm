@@ -36,6 +36,7 @@ public:
 	byte subtitleColor() const override;
 
 private:
+	bool usesAlternateActor() const override { return false; }
 	const char *actionCaptionVariant(byte id, bool look, byte item) const override;
 	bool loadCustomResources() override;
 	bool adjustCustomWalkTargetToFloorMask(Common::Point &target) const override;
@@ -57,6 +58,9 @@ private:
 	void drawRoomComposite(Graphics::ManagedSurface &viewport);
 	void drawRoomAnimation(Graphics::ManagedSurface &viewport) override;
 	void advanceCustomGameplayLoop(uint32 delta) override;
+	bool shouldFollowCamera() const override {
+		return !(_roomAction == 468 && drawingRoomAnimation()) && RunawayRoomScene::shouldFollowCamera();
+	}
 	const RunawayHotspot *hotspot(byte id) const override;
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;
 	void drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) override;

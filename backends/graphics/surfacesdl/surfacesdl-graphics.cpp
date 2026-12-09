@@ -190,7 +190,7 @@ SurfaceSdlGraphicsManager::SurfaceSdlGraphicsManager(SdlEventSource *sdlEventSou
 #endif
 	_transactionMode(kTransactionNone),
 	_scalerPlugins(ScalerMan.getPlugins()), _scalerPlugin(nullptr), _scaler(nullptr),
-	_prevOverlayVisible(false), _isInOverlayPalette(false), _isDoubleBuf(false), _prevForceRedraw(false), _numPrevDirtyRects(0),
+	_prevOverlayVisible(false), _isInOverlayPalette(false), _isDoubleBuf(false), _prevForceRedraw(false), _numDirtyRects(0), _numPrevDirtyRects(0),
 	_prevCursorNeedsRedraw(false),
 	_mouseKeyColor(0), _disableMouseKeyColor(false) {
 
@@ -2545,8 +2545,8 @@ void SurfaceSdlGraphicsManager::undrawMouse() {
 		// When overlay is not shown, the scaling of dirty rect
 		// is done in internUpdateScreen
 		// Hence, we also do it in drawMouse
-		_mouseNextRect.w = _mouseCurState.w * _cursorScaleX;
-		_mouseNextRect.h = _mouseCurState.h * _cursorScaleY;
+		_mouseNextRect.w = _cursorScaleX == 0 ? _mouseCurState.w : fracToInt(_mouseCurState.w * _cursorScaleX);
+		_mouseNextRect.h = _cursorScaleY == 0 ? _mouseCurState.h : fracToInt(_mouseCurState.h * _cursorScaleY);
 	}
 
 	if (!_cursorVisible || !_mouseSurface) {
@@ -3088,8 +3088,10 @@ SDL_Surface *SurfaceSdlGraphicsManager::SDL_SetVideoMode(int width, int height, 
 	// WORKAROUND: Bug #11430: "macOS: blurry content on Retina displays"
 	// Since SDL 2.0.10, Metal takes priority over OpenGL rendering on macOS,
 	// but this causes blurriness issues on Retina displays. Just switch
-	// back to OpenGL for now.
-	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+	// back to OpenGL for now. The dummy video driver has no OpenGL renderer.
+	const char *videoDriver = SDL_GetCurrentVideoDriver();
+	if (!videoDriver || strcmp(videoDriver, "dummy") != 0)
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
 #endif
 
 #if SDL_VERSION_ATLEAST(3, 0, 0)

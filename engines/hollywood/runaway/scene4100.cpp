@@ -31,6 +31,8 @@ const byte kPressButtonFrames[] = {
 	0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
 };
 
+const byte kDoorButtonFrames[] = {0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
+
 const byte kFreezeBatteryFrames[] = {
 	0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 	19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
@@ -42,7 +44,7 @@ const byte kFreezeBatteryFrames[] = {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{141, 468, 7, {301, 302}, {0, 1}, {43, 471}, 4}, // 1: Door.
+	{141, 468, 7, {301, 302}, {0, 1}, {43, 471}, 4, false, false, true}, // 1: Door.
 	{196, 451, 1, {303, 304}, {0, 0}, {220, 420}}, // 2: First aid kit.
 	{310, 457, 0, {305, 306}, {1, 1}, {337, 425}}, // 3: Glass display case.
 	{204, 448, 1, {307, 308}, {1, 1}, {270, 421}}, // 4: Button.
@@ -115,9 +117,15 @@ const char *Scene4100::actionCaptionVariant(byte id, bool look, byte item) const
 }
 
 bool Scene4100::loadCustomResources() {
-	return !museumChapter() || (_ambientAnimation.load(_archive, 4, 121) && _overlayAnimation.load(_archive, 5, 121) &&
+	if (!museumChapter()) {
+		return true;
+	}
+	Graphics::ManagedSurface scratch(1, 1, _screen.format);
+	return _archive.readVariableChunk(6, _foregroundPatch) && applyRunawayPatch(_foregroundPatch, scratch) &&
+		_ambientAnimation.load(_archive, 4, 121) && _overlayAnimation.load(_archive, 5, 121) &&
 		_leftMachineAnimation.load(_archive, 12, 42) && _rightMachineAnimation.load(_archive, 20, 45) &&
-		_computerAnimation.load(_archive, 9, 49) && _rejectionLight.load(_archive, 11, 7));
+		_computerAnimation.load(_archive, 9, 49) && _rejectionLight.load(_archive, 11, 7) &&
+		_monitorAnimation.load(_archive, 30, 5);
 }
 
 bool Scene4100::applyCustomBackgroundPatches() {
@@ -157,7 +165,6 @@ void Scene4100::applyCustomHotspotState() {
 
 void Scene4100::runCustomEntrySequence() {
 	if (_inventory.museum().restoredCrucifix) {
-		walkTo(Common::Point(906, 470), 0, true);
 		deferMuseumAction(409);
 	} else {
 		beginRoomAnimationRange(412, 21, 13, 12, 0, false);
@@ -175,6 +182,9 @@ void Scene4100::advanceCustomGameplayLoop(uint32 delta) {
 	if (_now - _machineTick >= 80) {
 		_machineTick = _now;
 		_computerFrame = speaker() && !_cliveVisible ? _random.getRandomNumber(48) : 48;
+		if (_monitorActive) {
+			_monitorFrame = _random.getRandomNumber(4);
+		}
 		for (uint i = 0; i < 2; ++i) {
 			if (_museum.chamberOpen) {
 				_machinePosition[i] = MIN<uint>(i ? 405 : 512, _machinePosition[i] + 1);
@@ -218,6 +228,9 @@ void Scene4100::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport
 		}
 		(machine ? _rightMachineAnimation : _leftMachineAnimation).draw(viewport, index, _camera.x, 0);
 	}
+	if (_monitorActive) {
+		_monitorAnimation.draw(viewport, _monitorFrame, _camera.x, 0);
+	}
 	if (_cliveVisible) {
 		_cliveAnimation.draw(viewport, 17 + (speaker() ? speechFrame() : 0), _camera.x, 0);
 	}
@@ -230,14 +243,24 @@ void Scene4100::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport
 	}
 }
 
+void Scene4100::drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) {
+	if (museumChapter()) {
+		// Native placement is 580 - cameraX in the room buffer, before viewport clipping.
+		applyRunawayPatch(_foregroundPatch, viewport, 0, 580 - 2 * _camera.x);
+	}
+}
+
 RunawayRoomScene::ActionResult Scene4100::dispatchCustomSceneAction(uint16 action) {
 	if (!museumChapter()) {
 		return kUnhandled;
 	}
 	switch (action) {
 	case 302: // Open the security door to return to the hall.
-		beginRoomAnimation(450, 21, 13, nullptr, 0, false);
-		_audio.playEffectAt(32, Common::Point(43, 200));
+		if (_skippingExit) {
+			finishCustomAnimation(451);
+		} else {
+			beginRoomAnimation(452, 31, 10, kDoorButtonFrames, ARRAYSIZE(kDoorButtonFrames), true, 60);
+		}
 		return kHandled;
 	case 305: // Look inside the thermal chamber.
 		say(4, !_museum.cabinetSeen ? 0 : _museum.maskTaken ? 2 : 1);
@@ -260,12 +283,14 @@ RunawayRoomScene::ActionResult Scene4100::dispatchCustomSceneAction(uint16 actio
 			_audio.playMusic(23, false);
 			_audio.setMusicVolume(100);
 			say(9, 1);
-			_museum.maskTaken = 1;
-			_inventory.add(11);
-			say(9, 2);
-			deferMuseumAction(432);
+			if (_game == kRunawayMuseumDemo) {
+				deferMuseumAction(action);
+			} else {
+				// Native 0x469870 uses action 6, facing north, after the line.
+				beginActorAnimation(action, 11, 11);
+			}
 		}
-		return kBackgroundChanged;
+		return kHandled;
 	case 311: // Look at the scanner.
 		say(10, _museum.scannerSeen);
 		_museum.scannerSeen = 1;
@@ -279,8 +304,7 @@ RunawayRoomScene::ActionResult Scene4100::dispatchCustomSceneAction(uint16 actio
 			say(12);
 		}
 		_museum.keySeen = _museum.keyTaken = 1;
-		_inventory.add(17);
-		say(13);
+		pickUp(17, 13);
 		say(13, 1);
 		say(13, 2);
 		return kBackgroundChanged;
@@ -324,8 +348,7 @@ RunawayRoomScene::ActionResult Scene4100::dispatchCustomSceneAction(uint16 actio
 		return kHandled;
 	case 329: // Take the ladle.
 		_museum.ladleTaken = 1;
-		_inventory.add(18);
-		say(113, 0, true);
+		pickUp(18, 113, 0, true);
 		return kBackgroundChanged;
 	case 330: // Put the battery directly in the liquid nitrogen.
 		say(27, _inventory.museum().frozenBattery);
@@ -337,6 +360,17 @@ RunawayRoomScene::ActionResult Scene4100::dispatchCustomSceneAction(uint16 actio
 
 void Scene4100::finishCustomAnimation(uint16 action) {
 	switch (action) {
+	case 310: // Reveal the mask after Brian reaches into the chamber.
+		_museum.maskTaken = 1;
+		refreshMuseum();
+		pickUp(11, 9, 2);
+		deferMuseumAction(432);
+		break;
+	case 452: // Open the door after Brian presses its control.
+		beginRoomAnimation(450, 21, 13, nullptr, 0, false);
+		_actionFrames.insert_at(0, 0);
+		_audio.playEffectAt(32, Common::Point(0, 200));
+		break;
 	case 450: // Keep the security door open while Brian leaves.
 		_actionAnimation.draw(_background, 12, 0, 0);
 		walkTo(Common::Point(0, 465), 0xff, true);
@@ -376,8 +410,7 @@ void Scene4100::finishCustomAnimation(uint16 action) {
 			say(20, 4);
 			say(20, 5);
 			_inventory.museum().recorderBattery = 2;
-			_inventory.add(6);
-			say(20, 6);
+			pickUp(6, 20, 6);
 		} else {
 			beginRoomAnimation(345, 10, 7, nullptr, 0, false);
 		}
@@ -388,14 +421,12 @@ void Scene4100::finishCustomAnimation(uint16 action) {
 	case 325: // Retrieve the frozen battery from the ladle.
 		_inventory.museum().batteryInLadle = 0;
 		_inventory.museum().frozenBattery = 1;
-		_inventory.add(6);
-		say(23, 2);
-		say(23, 3);
+		pickUp(6, 23, 3, false, 2);
 		break;
 	case 308: // Try identifying Brian to the voice lock.
 		startComputerConversation();
 		break;
-	case 409: // Approach the scanner with the restored crucifix.
+	case 409: // Use the restored crucifix at the scanner.
 		say(28, 1);
 		beginRoomAnimation(410, 26, 46);
 		break;
@@ -419,6 +450,12 @@ void Scene4100::finishCustomAnimation(uint16 action) {
 		beginRoomAnimationRange(415, 24, 28, 0, 4);
 		break;
 	case 415: { // Clive enters the laboratory.
+		RunawayAnimation door;
+		if (!door.load(_archive, 21, 13)) {
+			error("Cannot load Runaway security door animation");
+		}
+		// Native 0x468e63 keeps the open door behind Clive throughout the scene.
+		door.draw(_background, 12, 0, 0);
 		_camera.x = 0;
 		beginRoomAnimationRange(416, 22, 60, 0, 16);
 		const byte brian[] = {4};
@@ -471,6 +508,9 @@ void Scene4100::finishCustomAnimation(uint16 action) {
 }
 
 void Scene4100::handleAnimationFrameHook() {
+	if (_roomAction == 452 && _actionStep == 10) {
+		_audio.playEffectAt(34, Common::Point(0, 200), 90);
+	}
 	if ((_roomAction == 308 || _roomAction == 340) && _actionStep == 12) {
 		_audio.playEffect(34, 90);
 	}
@@ -497,7 +537,9 @@ void Scene4100::finishCustomFilm() {
 		if (!applyPatch(28)) {
 			error("Cannot update Runaway scanner");
 		}
-		walkTo(Common::Point(915, 547), 4, true);
+		_monitorActive = true;
+		_monitorFrame = 0;
+		walkTo(Common::Point(915, 547), 4, false, true);
 		deferMuseumAction(413);
 		break;
 	case kBetrayalFilm:

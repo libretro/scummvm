@@ -178,6 +178,10 @@ public:
 		return _recordMode;
 	}
 
+	bool isWarpingMouse() const {
+		return _inWarpMouse;
+	}
+
 	Common::StringArray listSaveFiles(const Common::String &pattern);
 	Common::String generateRecordFileName(const Common::String &target);
 
@@ -187,6 +191,10 @@ public:
 
 	/** Retrieve game screenshot and compute its checksum for comparison */
 	bool grabScreenAndComputeMD5(Graphics::Surface &screen, uint8 md5[16]);
+	void processScreenshotCommand(const Common::String &name);
+	void processOverlayScreenshotCommand(const Common::String &name);
+	/** Playback command "on"/"off": the recorder stays active inside modal dialogs (GUI::Dialog::runModal) while it is on */
+	void processModalCommand(const Common::String &state);
 
 	void updateSubsystems();
 	bool switchMode();
@@ -199,6 +207,7 @@ public:
 private:
 
 	bool isImGuiRecorderEnabled() const;
+	bool shouldShowControlPanel() const;
 
 	bool pollEvent(Common::Event &ev) override;
 	bool notifyEvent(const Common::Event &event) override;
@@ -210,6 +219,7 @@ private:
 	int _acquireCount;
 	bool _recordModalDialog;
 	bool _needcontinueGame;
+	bool _inWarpMouse;
 	int _temporarySlot;
 	Common::String _author;
 	Common::String _desc;
@@ -236,6 +246,7 @@ private:
 	void togglePause();
 
 	void takeScreenshot();
+	bool saveNamedScreenshot(const Common::String &name, bool overlay = false);
 
 	bool openRecordFile(const Common::String &fileName);
 
@@ -249,6 +260,7 @@ private:
 	bool allowMapping() const override { return false; }
 
 	volatile uint32 _lastMillis;
+	uint32 _lastMixerTime;
 	uint32 _lastScreenshotTime;
 	uint32 _screenshotPeriod;
 	Common::PlaybackFile *_playbackFile;
@@ -265,6 +277,7 @@ private:
 	bool _needRedraw;
 	bool _processingMillis;
 	bool _playbackQuitPosted;
+	bool _playbackQuitPending;
 };
 
 } // End of namespace GUI

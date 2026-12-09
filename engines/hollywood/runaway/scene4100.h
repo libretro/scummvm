@@ -32,6 +32,7 @@ public:
 	Scene4100(RunawayAudio &audio, RunawayInventory &inventory, const RunawayStrings &strings, RunawayGameType game);
 
 private:
+	bool usesAlternateActor() const override { return _game == kRunawayMuseumDemo; }
 	const char *actionCaptionVariant(byte id, bool look, byte item) const override;
 	bool loadCustomResources() override;
 	bool applyCustomBackgroundPatches() override;
@@ -40,6 +41,7 @@ private:
 	void resumeAmbientAudio(bool entering) override;
 	void advanceCustomGameplayLoop(uint32 delta) override;
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;
+	void drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) override;
 	ActionResult dispatchCustomSceneAction(uint16 action) override;
 	void finishCustomAnimation(uint16 action) override;
 	void handleAnimationFrameHook() override;
@@ -59,11 +61,12 @@ private:
 
 	RunawayAnimation _ambientAnimation, _overlayAnimation;
 	RunawayAnimation _leftMachineAnimation, _rightMachineAnimation, _cliveAnimation;
-	RunawayAnimation _computerAnimation, _rejectionLight;
+	RunawayAnimation _computerAnimation, _rejectionLight, _monitorAnimation;
+	Common::Array<byte> _foregroundPatch;
 	uint32 _machineTick = 0;
 	uint16 _machinePosition[2] = {0, 0};
-	byte _computerFrame = 48;
-	bool _cliveVisible = false, _computerReject = false;
+	byte _computerFrame = 48, _monitorFrame = 0;
+	bool _cliveVisible = false, _computerReject = false, _monitorActive = false;
 };
 
 } // End of namespace Runaway

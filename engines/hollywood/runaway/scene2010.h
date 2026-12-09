@@ -23,6 +23,7 @@
 #define HOLLYWOOD_RUNAWAY_SCENE2010_H
 
 #include "common/random.h"
+#include "common/str-enc.h"
 #include "hollywood/runaway/audio.h"
 #include "hollywood/runaway/graphics.h"
 #include "hollywood/runaway/speech.h"
@@ -35,8 +36,9 @@ namespace Hollywood {
 // All timing comes from the engine's pause-aware clock.
 class RunawayOpening {
 public:
-	explicit RunawayOpening(RunawayAudio &audio) : _audio(audio), _random("runawayOpening"), _speech(audio, _random) {}
-	bool load(byte chapter = 0);
+	RunawayOpening(RunawayAudio &audio, Common::CodePage codePage) :
+		_audio(audio), _codePage(codePage), _random("runawayOpening"), _speech(audio, _random) {}
+	bool load(byte chapter = 0, bool titleMovie = false);
 	bool loadEndingNarration(byte cue);
 	void start(uint32 now);
 	void update(uint32 now);
@@ -53,7 +55,7 @@ private:
 		kSitDown, kIntroduction, kLeanForward, kQuestion, kLeanBack, kBackground,
 		kTurnToScreen, kJourney, kMontage, kTurnBack, kLastNarration,
 		kCity, kTitle, kAccident, kAccidentTitle, kAccidentEnd, kCityExit,
-		kFilm, kStayAway, kApproach, kUnconscious, kTurn, kHospital,
+		kFilmTitle, kFilm, kStayAway, kApproach, kUnconscious, kTurn, kHospital,
 		kHitman, kReply, kFilmEnd, kChapter, kChapterGesture, kChapterExpression, kFinished
 	};
 	void enter(Step step, uint32 now);
@@ -71,6 +73,7 @@ private:
 	bool speaking() const { return _row != 0; }
 
 	RunawayAudio &_audio;
+	Common::CodePage _codePage;
 	Common::RandomSource _random;
 	SceneTextStore _text;
 	RunawaySpeech _speech;
@@ -88,6 +91,7 @@ private:
 	byte _narrationCue = 0;
 	byte _speechColor = 11;
 	bool _chapterOnly = false;
+	bool _titleMovie = false;
 	uint16 _row = 0, _lastRow = 0, _sample = 0;
 	bool _narrating = true, _themeStarted = false, _failed = false;
 };

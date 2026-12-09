@@ -41,6 +41,7 @@ public:
 	void postEnter() override;
 
 private:
+	bool Cmd_help(int argc, const char **argv);
 	bool Cmd_loadCal(int argc, const char **argv);
 	bool Cmd_cifExport(int argc, const char **argv);
 	bool Cmd_ciftreeExport(int argc, const char **argv);
@@ -81,6 +82,7 @@ private:
 	bool Cmd_getDifficulty(int argc, const char **argv);
 	bool Cmd_setDifficulty(int argc, const char **argv);
 	bool Cmd_soundInfo(int argc, const char **argv);
+	bool Cmd_stopSound(int argc, const char **argv);
 	bool Cmd_showHotspots(int argc, const char **argv);
 	bool Cmd_uiControl(int argc, const char **argv);
 

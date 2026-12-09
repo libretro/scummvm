@@ -29,8 +29,8 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{866, 268, 0, {301, 302}, {0, 3}, {798, 250}, 7}, // 1: Stairs.
-	{1023, 318, 0, {303, 304}, {0, 1}, {1123, 300}, 6}, // 2: Other side.
+	{866, 268, 0, {301, 302}, {0, 3}, {798, 250}, 7, false, false, true}, // 1: Stairs.
+	{1023, 318, 0, {303, 304}, {0, 1}, {1123, 300}, 6, false, false, true}, // 2: Other side.
 	{520, 410, 7, {305, 306}, {0, 1}, {442, 338}, 3}, // 3: Sushi.
 	{553, 363, 0, {307, 308}, {0, 0}, {616, 346}}, // 4: Table.
 	{0, 0, 0, {319, 321}, {0, 0}, {641, 214}}, // 5: Machines.
@@ -135,10 +135,12 @@ void Scene8380::applyCustomHotspotState() {
 
 void Scene8380::prepareCustomGameplayLoop() {
 	_sushiTick = _now;
+	_antennaMovement.resetTimer(_now);
 }
 
 void Scene8380::resumeAmbientAudio(bool entering) {
 	_audio.stopEffect(2);
+	_antennaMovement.resumeAudio(_audio);
 	if (entering || !_audio.musicPlaying()) {
 		_audio.playMusic(21);
 	}
@@ -158,6 +160,11 @@ void Scene8380::runCustomEntrySequence() {
 	}
 	_walkPath.reset(_position);
 	updateCamera();
+	if ((_entryScene == 8380 && !_finale.sushiVisited) || _entryScene == 8384) {
+		// Sushi is already facing Brian after inviting him upstairs.
+		_sushiState = kTalking;
+		_sushiStep = 90;
+	}
 	switch (_entryScene) {
 	case 8380: // Meet Sushi, or tell her what happened during the séance.
 		if (!_finale.sushiVisited || (_finale.seanceComplete && !_finale.sushiTruthTold)) {
@@ -219,7 +226,7 @@ void Scene8380::advanceSushi() {
 	case kTyping:
 		if (_sushiStep < 36) {
 			if (++_sushiStep == 12) {
-				_audio.playEffect(44, 70, 1);
+				_audio.playEffect(44, 70);
 			}
 		} else if (_waitingForSushi) {
 			_sushiState = _sushiGoal == kTalking ? kTurnToBrian : kUseMicrophone;
@@ -292,6 +299,7 @@ void Scene8380::advanceCustomGameplayLoop(uint32 delta) {
 	if (!_audio.musicPlaying()) {
 		resumeAmbientAudio(false);
 	}
+	_antennaMovement.update(_now, _random, _audio);
 	while (_now - _sushiTick >= 80) {
 		_sushiTick += 80;
 		advanceSushi();
@@ -326,7 +334,7 @@ void Scene8380::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport
 	}
 	_monitor.draw(viewport, monitorFrame, 0, 0);
 	drawAmbientAnimations(viewport, _equipment, ARRAYSIZE(_equipment));
-	_antenna.draw(viewport, (_now / 80) % 97, 0, 0);
+	_antenna.draw(viewport, _antennaMovement.frame(), 0, 0);
 	const bool talking = (_sushiState == kTalking || _sushiState == kMicrophoneSpeech) && speaker() == 1;
 	const uint step = _sushiStep + (talking ? speechFrame() : 0);
 	_sushi.draw(viewport, kSushiFrames[step], 0, 0);
@@ -468,8 +476,7 @@ RunawayRoomScene::ActionResult Scene8380::dispatchCustomSceneAction(uint16 actio
 	case 1412: // Start the recording task and remove the recorder from the desk.
 		_recorderOnDesk = false;
 		_finale.recordingPlan = 1;
-		_inventory.add(16);
-		say(80, 38);
+		pickUp(16, 80, 38);
 		return kBackgroundChanged;
 	case 420: // Sushi demonstrates her completed voice filter.
 		exchange(83, 5, 5);

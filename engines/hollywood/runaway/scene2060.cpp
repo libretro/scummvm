@@ -29,7 +29,7 @@ namespace {
 // RESOURCE.B06; the storeroom reached across the ledge (native 0x4478e0).
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{419, 546, 7, {301, 302}, {1, 1}, {419, 544}, 4}, // 1: Window.
+	{419, 546, 7, {301, 302}, {1, 1}, {419, 544}, 4, false, false, true}, // 1: Window.
 	{419, 546, 7, {304, 305}, {0, 0}, {419, 544}}, // 2: Radiator.
 	{347, 563, 7, {306, 307}, {1, 1}, {284, 521}}, // 3: Box.
 	{347, 563, 7, {308, 309}, {0, 1}, {292, 521}}, // 4: Spray can.
@@ -138,7 +138,10 @@ RunawayRoomScene::ActionResult Scene2060::dispatchCustomSceneAction(uint16 actio
 		executeItemAction(13);
 		return kHandled;
 	case 302: // Climb back to Gina's room.
-		beginRoomAnimation(action, 4, 44);
+		if (_skippingExit)
+			finishCustomAnimation(action);
+		else
+			beginRoomAnimation(action, 4, 44);
 		return kHandled;
 	case 303: // Return to Gina's room without the climbing animation.
 		_transition.scene = 2022;
@@ -154,33 +157,26 @@ RunawayRoomScene::ActionResult Scene2060::dispatchCustomSceneAction(uint16 actio
 			say(3, 3);
 		} else {
 			say(3, 2);
-			_inventory.add(15);
-			say(64, 0, true);
+			beginActorAnimation(action, 70, 11, 8);
 		}
 		return kHandled;
 	case 309: // Take the spray can.
-		_hospital.sprayTaken = 1;
-		_inventory.add(18);
-		say(18, _random.getRandomNumber(2), true);
-		return kBackgroundChanged;
+		beginActorAnimation(action, 70, 11);
+		return kHandled;
 	case 310: // Look at the medical reference book.
 		say(5, _hospital.book != 0);
 		_hospital.book = 1;
 		return kHandled;
 	case 311: // Take the medical reference book.
-		_hospital.book = 2;
-		_inventory.add(19);
-		say(18, _random.getRandomNumber(2), true);
-		return kBackgroundChanged;
+		beginActorAnimation(action, 70, 11);
+		return kHandled;
 	case 312: // Look at the blank medical chart.
 		say(6, _hospital.blankChart != 0);
 		_hospital.blankChart = 1;
 		return kHandled;
 	case 313: // Take the blank medical chart.
-		_hospital.blankChart = 2;
-		_inventory.add(16);
-		say(65, 0, true);
-		return kBackgroundChanged;
+		beginActorAnimation(action, 69, 8);
+		return kHandled;
 	case 314: // Look at the anatomical model.
 		say(7, _hospital.headTaken ? 2 : _random.getRandomBit());
 		return kHandled;
@@ -190,16 +186,14 @@ RunawayRoomScene::ActionResult Scene2060::dispatchCustomSceneAction(uint16 actio
 			return kHandled;
 		}
 		say(7, 3);
-		_hospital.headTaken = 1;
-		_inventory.add(17);
-		say(66, 0, true);
-		return kBackgroundChanged;
+		// Native 0x446e70 uses action 6, facing northeast, after the line.
+		beginActorAnimation(action, 23, 11);
+		return kHandled;
 	case 328: // Take the pillows.
 		say(15, 1);
-		_hospital.pillowsTaken = 1;
-		_inventory.add(14);
-		say(63, 0, true);
-		return kBackgroundChanged;
+		// Native 0x446f10 uses action 4, facing southwest.
+		beginActorAnimation(action, 57, 8);
+		return kHandled;
 	default:
 		return kUnhandled;
 	}
@@ -220,6 +214,29 @@ void Scene2060::finishCustomAnimation(uint16 action) {
 		_transition.position = Common::Point(265, 456);
 		_transition.facing = 3;
 		return;
+	case 307: // Show the syringe after reaching into its box.
+		pickUp(15, 64, 0, true);
+		return;
+	case 309:
+		_hospital.sprayTaken = 1;
+		pickUp(18, 18, _random.getRandomNumber(2), true);
+		break;
+	case 311:
+		_hospital.book = 2;
+		pickUp(19, 18, _random.getRandomNumber(2), true);
+		break;
+	case 313:
+		_hospital.blankChart = 2;
+		pickUp(16, 65, 0, true);
+		break;
+	case 315:
+		_hospital.headTaken = 1;
+		pickUp(17, 66, 0, true);
+		break;
+	case 328:
+		_hospital.pillowsTaken = 1;
+		pickUp(14, 63, 0, true);
+		break;
 	case kHospitalStoreroom:
 		if (!_hospital.storeroomVisited) {
 			say(0);
@@ -230,6 +247,10 @@ void Scene2060::finishCustomAnimation(uint16 action) {
 	default:
 		return;
 	}
+	if (!rebuildBackground()) {
+		error("Cannot update Runaway hospital storeroom");
+	}
+	updateMaps();
 }
 
 void Scene2060::handleAnimationFrameHook() {

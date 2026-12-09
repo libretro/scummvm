@@ -24,6 +24,7 @@
 #include "common/textconsole.h"
 #include "common/util.h"
 #include "hollywood/runaway/scene5100.h"
+#include "hollywood/runaway/strings.h"
 
 namespace Hollywood {
 namespace {
@@ -51,9 +52,22 @@ const byte kStudFrames[] = {
 // The four throws reuse different ranges of the can animation.
 const byte kCanThrows[][2] = {{0, 19}, {21, 40}, {42, 71}, {72, 88}};
 
+struct StudSound {
+	uint16 step;
+	uint16 cue;
+	byte volume;
+	int16 x;
+};
+
+// Native 0x48f440 plays these during Stud's idle loop; step 229 is his can landing in the barrel.
+const StudSound kStudSounds[] = {
+	{12, 41, 80, 500}, {26, 40, 85, 500}, {55, 47, 90, 512}, {96, 46, 85, 450},
+	{166, 47, 90, 512}, {208, 42, 85, 512}, {229, 45, 100, 990}
+};
+
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{1279, 267, 0, {301, 302}, {0, 1}, {1449, 255}, 4}, // 1: Path.
+	{1279, 267, 0, {301, 302}, {0, 1}, {1449, 255}, 4, false, false, true}, // 1: Path.
 	{1259, 354, 7, {303, 304}, {1, 0}, {1101, 298}}, // 2: Barn Doors.
 	{0, 0, 0, {305, 306}, {1, 1}, {274, 484}}, // 3: Bottle.
 	{1279, 267, 4, {1, 302}, {0, 1}, {0, 0}, 4, true}, // 4: Window.
@@ -174,6 +188,10 @@ byte Scene5100::actorWalkZone() const {
 }
 
 float Scene5100::actorHeight() const {
+	if (_position.x < 480 && _position.y < 450)
+		return 385;
+	if (_position.y > 550)
+		return 455;
 	return _position.y * 0.668016195f + 87.591095f;
 }
 
@@ -254,9 +272,8 @@ RunawayRoomScene::ActionResult Scene5100::dispatchCustomSceneAction(uint16 actio
 		deferDesertAction(406);
 		break;
 	case 406: // Collect the jar and attract Stud's attention.
-		_inventory.add(19);
+		pickUp(19, 11, 1);
 		_desert.peanutButter = 2;
-		say(11, 1);
 		say(12, 0, false, 1);
 		deferDesertAction(416);
 		return kBackgroundChanged;
@@ -308,9 +325,8 @@ RunawayRoomScene::ActionResult Scene5100::dispatchCustomSceneAction(uint16 actio
 		if (!_desert.footrestSeen) {
 			dispatchCustomSceneAction(313);
 		}
-		_inventory.add(21);
+		pickUp(21, 18, 0, true);
 		_desert.footrest = 2;
-		say(18, 0, true);
 		return kBackgroundChanged;
 	case 315: // Look at the left barrel.
 		say(21, _random.getRandomBit());
@@ -391,6 +407,9 @@ RunawayRoomScene::ActionResult Scene5100::dispatchCustomSceneAction(uint16 actio
 	case 1328: // Finish spiking Stud's beer.
 		_inventory.remove(9);
 		say(9, 2);
+		deferDesertAction(578);
+		break;
+	case 578: // Glance at Stud before retreating.
 		say(9, 3);
 		deferDesertAction(428);
 		break;
@@ -680,12 +699,7 @@ void Scene5100::applyCustomHotspotState() {
 
 void Scene5100::walkHangar(Common::Point target, byte facing) {
 	// Scripted entrances cross the floor that is blocked while the guard watches.
-	_walkPath.findPath(RunawayWalkMap(_background.w, _background.h, _mask, _originalMaps, &_walkRoutes), target);
-	_arrivalFacing = facing;
-	_walkElapsed = _lastFootstep = 0;
-	if (!_walkPath.active()) {
-		arrive();
-	}
+	walkTo(target, facing, false, true);
 }
 
 uint Scene5100::studFrame() const {
@@ -726,6 +740,10 @@ void Scene5100::updateStud(uint32 delta) {
 			}
 		} else {
 			_studStep = (_studStep + 1) % ARRAYSIZE(kStudFrames);
+			for (uint i = 0; i < ARRAYSIZE(kStudSounds); ++i) {
+				if (_studStep == kStudSounds[i].step)
+					_audio.playEffectAt(kStudSounds[i].cue, Common::Point(kStudSounds[i].x, 200), kStudSounds[i].volume);
+			}
 			// Native 0x48f440 gives Stud a chance to speak after drinking or throwing.
 			if ((_studStep == 129 || _studStep == 259) && !speaking() && !_roomAction && !_random.getRandomBit()) {
 				startHangarSpeech(_studStep == 129 ? 91 : 92, _random.getRandomNumber(2));
@@ -744,7 +762,7 @@ void Scene5100::startHangarSpeech(uint16 cue, byte variation) {
 }
 
 void Scene5100::showHangarSpeechLine() {
-	_hangarSpeech.start(Common::U32String(_text.largeTextRecord(_hangarCue.textRecordId + _hangarLine), Common::kDos850),
+	_hangarSpeech.start(Common::U32String(_text.largeTextRecord(_hangarCue.textRecordId + _hangarLine), _strings.codePage()),
 		_hangarCue.voiceSampleId + _hangarLine, false, _now, _speechColors[1]);
 }
 
@@ -868,7 +886,7 @@ void Scene5100::advanceCustomGameplayLoop(uint32 delta) {
 			_maps[256 + i] = canHotspot;
 		}
 	}
-	if (_desert.guard != 1 || _hangarIntroduction || _roomAction || _hospitalExit.scene || speaking() || _inventoryOpen) {
+	if (_desert.guard != 1 || _hangarIntroduction || _roomAction || _hospitalExit.scene || speaking() || _inventoryOpen || _headMovement.active()) {
 		return;
 	}
 	if (!_hangarSpeech.subtitle().empty()) {

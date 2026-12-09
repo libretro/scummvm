@@ -21,11 +21,13 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/constants.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/interaction.h"
 #include "ngi/objects.h"
+#include "ngi/saveext.h"
 #include "ngi/scene.h"
 #include "ngi/statics.h"
 
@@ -37,6 +39,24 @@
 #include "graphics/thumbnail.h"
 
 namespace NGI {
+
+// Frees a GameVar tree loaded from a savegame. Only the links to the children can be trusted: the
+// parent and previous sibling links of ScummVM savegames are wrong (see MfcArchive::writeObject)
+static void deleteLoadedVars(GameVar *var) {
+	GameVar *child = var->_subVars;
+
+	var->_subVars = nullptr;
+	var->_firstChild = nullptr;
+	var->_parentVarObj = var->_prevVarObj = var->_nextVarObj = nullptr;
+
+	while (child) {
+		GameVar *next = child->_nextVarObj;
+		deleteLoadedVars(child);
+		child = next;
+	}
+
+	delete var;
+}
 
 bool GameLoader::readSavegame(const char *fname) {
 	SaveHeader header;
@@ -64,15 +84,37 @@ bool GameLoader::readSavegame(const char *fname) {
 	Common::Array<byte> data(header.encSize);
 	saveFile->read(data.data(), header.encSize);
 
+	// the XML projects write no map table, but an extension block (see SaveExtension)
+	const bool xmlProject = g_ngi->usesXMLProject();
 	Common::Array<byte> map(800);
-	saveFile->read(map.data(), 800);
+	if (!xmlProject)
+		saveFile->read(map.data(), 800);
+
+	SaveExtension extension;
+	bool hasExtension = false;
+	{
+		// the footer is found by the pointer in the last four bytes
+		const uint32 extensionPos = saveFile->pos();
+		saveFile->seek(-4, SEEK_END);
+		const uint32 footerPos = saveFile->readUint32LE();
+		saveFile->seek(extensionPos, SEEK_SET);
+		if (footerPos > extensionPos)
+			hasExtension = extension.read(*saveFile, footerPos - extensionPos);
+		saveFile->seek(extensionPos, SEEK_SET);
+	}
+
+	// a save of another engine version is refused, the save names cannot clash
+	if (hasExtension && extension._gameVersion != (uint32)g_ngi->_gameVersion) {
+		warning("The save was made by the engine version %u, this one is %d", extension._gameVersion, g_ngi->_gameVersion);
+		return false;
+	}
 
 	ExtendedSavegameHeader header2;
 	if (MetaEngine::readSavegameHeader(saveFile.get(), &header2)) {
-		g_nmi->setTotalPlayTime(header2.playtime * 1000);
+		g_ngi->setTotalPlayTime(header2.playtime * 1000);
 	}
 
-	{
+	if (!xmlProject) {
 		Common::MemoryReadStream tempStream(map.data(), 800, DisposeAfterUse::NO);
 		MfcArchive temp(&tempStream);
 
@@ -102,6 +144,10 @@ bool GameLoader::readSavegame(const char *fname) {
 	}
 
 	addVar(var, v);
+	// the values are merged into the live tree, the loaded one goes (as in the original)
+	if (var)
+		deleteLoadedVars(var);
+
 
 	getGameLoaderInventory()->loadPartial(archive);
 
@@ -125,6 +171,10 @@ bool GameLoader::readSavegame(const char *fname) {
 		_sc2array[i]._isLoaded = false;
 	}
 
+	// XML projects: the objects are in CStateManager (the GameVar is its mirror), the rest in sections
+	if (xmlProject)
+		return g_ngi->readSaveSections(hasExtension ? &extension : nullptr, v);
+
 	getGameLoaderInventory()->recalcItemPos();
 
 	PreloadItem preloadItem;
@@ -132,8 +182,8 @@ bool GameLoader::readSavegame(const char *fname) {
 	v = _gameVar->getSubVarByName("OBJSTATES")->getSubVarByName("SAVEGAME");
 
 	if (v) {
-		if (g_nmi->_currentScene)
-			preloadItem.preloadId1 = g_nmi->_currentScene->_sceneId & 0xffff;
+		if (g_ngi->_currentScene)
+			preloadItem.preloadId1 = g_ngi->_currentScene->_sceneId & 0xffff;
 		else
 			preloadItem.preloadId1 = 0;
 
@@ -147,18 +197,21 @@ bool GameLoader::readSavegame(const char *fname) {
 		}
 
 		clearGlobalMessageQueueList1();
+		// CSettings::Load: StopAllQueues of the scene of the stack
+		if (g_ngi->_gameVersion >= 201509 && g_ngi->_currentScene)
+			g_ngi->_currentScene->stopAllQueues();
 
-		if (g_nmi->_currentScene)
-			unloadScene(g_nmi->_currentScene->_sceneId);
+		if (g_ngi->_currentScene)
+			unloadScene(g_ngi->_currentScene->_sceneId);
 
-		g_nmi->_currentScene = nullptr;
+		g_ngi->_currentScene = nullptr;
 
 		if (_preloadCallback)
 			_preloadCallback(preloadItem, 50);
 
 		loadScene(preloadItem.sceneId);
 
-		Command *ex = new Command(preloadItem.sceneId, 17, 62, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(preloadItem.sceneId, kCmdMessage, kMsgSetScene, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags = 2;
 		ex->_param = preloadItem.param;
 
@@ -195,10 +248,10 @@ void GameLoader::addVar(GameVar *var, GameVar *subvar) {
 void gameLoaderSavegameCallback(MfcArchive *archive, bool mode) {
 	if (mode)
 		for (int i = 0; i < 200; i++)
-			archive->writeUint32LE(g_nmi->_mapTable[i]);
+			archive->writeUint32LE(g_ngi->_mapTable[i]);
 	else
 		for (int i = 0; i < 200; i++)
-			g_nmi->_mapTable[i] = archive->readUint32LE();
+			g_ngi->_mapTable[i] = archive->readUint32LE();
 }
 
 bool NGIEngine::loadGam(const char *fname, int scene) {
@@ -213,19 +266,19 @@ bool NGIEngine::loadGam(const char *fname, int scene) {
 
 	addMessageHandlerByIndex(global_messageHandler1, 0, 4);
 
-	_inventory = getGameLoaderInventory();
+	_inventory2 = getGameLoaderInventory();
 
 	if (isDemo() && getLanguage() == Common::RU_RUS) {
-		_inventory->addItem(ANI_INV_HAMMER, 1);
+		_inventory2->addItem(ANI_INV_HAMMER, 1);
 	} else {
-		_inventory->setItemFlags(ANI_INV_MAP, 0x10003);
-		_inventory->addItem(ANI_INV_MAP, 1);
+		_inventory2->setItemFlags(ANI_INV_MAP, 0x10003);
+		_inventory2->addItem(ANI_INV_MAP, 1);
 	}
 
-	_inventory->recalcItemPos();
+	_inventory2->recalcItemPos();
 
-	for (uint i = 0; i < _inventory->getScene()->_pictureObjects.size(); i++)
-		_inventory->getScene()->_pictureObjects[i]->_picture->MemoryObject::load();
+	for (uint i = 0; i < _inventory2->getScene()->_pictureObjects.size(); i++)
+		_inventory2->getScene()->_pictureObjects[i]->_picture->MemoryObject::load();
 
 	// _sceneSwitcher = doSetScene; // substituted with direct call
 	_gameLoader->_preloadCallback = preloadCallback;
@@ -264,7 +317,7 @@ bool NGIEngine::loadGam(const char *fname, int scene) {
 			_gameLoader->loadScene(SC_INTRO1);
 			_gameLoader->setScene(SC_INTRO1, TrubaUp);
 		} else {
-			if (g_nmi->isDemo() && g_nmi->getLanguage() == Common::RU_RUS) {
+			if (g_ngi->isDemo() && g_ngi->getLanguage() == Common::RU_RUS) {
 				_gameLoader->loadScene(SC_9);
 				_gameLoader->setScene(SC_9, TrubaDown);
 			} else {
@@ -291,29 +344,29 @@ bool GameProject::load(MfcArchive &file) {
 	_field_4 = 0;
 	_field_10 = 12;
 
-	if (g_nmi->getGameGID() == GID_MDREAM)
-		g_nmi->_gameProjectVersion = 1;
+	if (g_ngi->getGameGID() == GID_MDREAM)
+		g_ngi->_gameProjectVersion = 1;
 	else
-		g_nmi->_gameProjectVersion = file.readUint32LE();
+		g_ngi->_gameProjectVersion = file.readUint32LE();
 
-	g_nmi->_pictureScale = file.readUint16LE();
-	g_nmi->_scrollSpeed = file.readUint32LE();
+	g_ngi->_pictureScale = file.readUint16LE();
+	g_ngi->_scrollSpeed = file.readUint32LE();
 
 	_headerFilename = file.readPascalString();
 
-	debugC(1, kDebugLoading, "_gameProjectVersion = %d", g_nmi->_gameProjectVersion);
-	debugC(1, kDebugLoading, "_pictureScale = %d", g_nmi->_pictureScale);
-	debugC(1, kDebugLoading, "_scrollSpeed = %d", g_nmi->_scrollSpeed);
+	debugC(1, kDebugLoading, "_gameProjectVersion = %d", g_ngi->_gameProjectVersion);
+	debugC(1, kDebugLoading, "_pictureScale = %d", g_ngi->_pictureScale);
+	debugC(1, kDebugLoading, "_scrollSpeed = %d", g_ngi->_scrollSpeed);
 	debugC(1, kDebugLoading, "_headerFilename = %s", _headerFilename.c_str());
 
 	_sceneTagList.reset(new SceneTagList());
 
 	_sceneTagList->load(file);
 
-	if (g_nmi->_gameProjectVersion >= 3)
+	if (g_ngi->_gameProjectVersion >= 3)
 		_field_4 = file.readUint32LE();
 
-	if (g_nmi->_gameProjectVersion >= 5) {
+	if (g_ngi->_gameProjectVersion >= 5) {
 		file.readUint32LE();
 		file.readUint32LE();
 	}
@@ -517,10 +570,10 @@ bool PicAniInfo::load(MfcArchive &file) {
 
 	type = file.readUint32LE();
 	objectId = file.readUint16LE();
-	field_6 = file.readUint16LE();
+	padding6 = file.readUint16LE();
 	copyId = file.readUint32LE();
 	sceneId = file.readUint16LE();
-	field_E = file.readUint16LE();
+	paddingE = file.readUint16LE();
 	ox = file.readSint32LE();
 	oy = file.readSint32LE();
 	priority = file.readUint32LE();

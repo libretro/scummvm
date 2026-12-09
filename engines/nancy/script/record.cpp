@@ -48,7 +48,7 @@ static const char *const kRecordMarker = "__record";
 Record::Record(SceneContext &context, const char *typeName) :
 		_context(context),
 		_typeName(typeName),
-		_creationOrder(NancySceneState.getStreams().takeRecordOrder()) {
+		_drawOrder(NancySceneState.getStreams().takeRecordOrder()) {
 #ifdef ENABLE_NANCY_V5
 	if (g_nancy->getGameType() >= kGameTypeNancy26) {
 		createNodeState();
@@ -473,8 +473,9 @@ int Record::getScriptField() {
 	}
 
 	// A function the script stored under this name is used instead of the
-	// built-in one, e.g. Nancy24's buttons call OnMouseMove without a point
-	if (isEventFunctionName(key)) {
+	// built-in one, e.g. Nancy24's buttons call OnMouseMove without a point.
+	// Nancy20 scene 2610 keeps the Run of its avatar and calls it from a new one.
+	if (isEventFunctionName(key) || key == "Run" || key == "Render") {
 		pushStoredValue(key.c_str());
 		if (lua_isfunction(L, -1)) {
 			return 1;
@@ -526,6 +527,16 @@ int Record::setScriptField() {
 	} else if (key == "z") {
 		const double z = luaL_checknumber(L, 3);
 		if (z != _z) {
+			// The games sort the records that joined again, keeping the order of
+			// equal z. Dossier2 scene 1100 moves a coin back onto a dial that was
+			// made after it, and draws the coin over the dial. A record that has
+			// yet to join goes after the others at its z when it does, as the
+			// buttons of Dossier2's mission results do.
+			if (_hasJoined) {
+				State::SceneStreamManager &streams = NancySceneState.getStreams();
+				_drawOrder = z < _z ? streams.takeRecordOrder() : streams.takeFrontRecordOrder();
+			}
+
 			_z = z;
 			onZChanged();
 		}

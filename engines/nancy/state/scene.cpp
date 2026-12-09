@@ -2437,6 +2437,12 @@ void Scene::loadScriptedScene(bool fromSaveFile) {
 		_ndui->onSceneChange(_sceneState.currentScene.sceneID);
 		_ndui->requestAutosave();
 
+		// Dossier2 takes the caption down with every scene of the main stream. Its
+		// caption box starts out shown, since its script misspells initialState.
+		if (g_nancy->getGameType() == kGameTypeNancyDossier2) {
+			_ndui->setCaption(Common::String());
+		}
+
 		// Lights, Camera, Curses keeps its UI when a profile gets loaded or a new
 		// game starts, and the OnSceneEnd script of the main menu sets the score,
 		// which otherwise only shows once it changes. Here the UI is made anew.
@@ -2620,6 +2626,14 @@ void Scene::run() {
 		Script::updateEquippedItems();
 	}
 #endif
+
+	// The hotspots of every stream go on the same picture, which starts out empty
+	const bool showsHotspots = ConfMan.getBool("debug_hotspots", Common::ConfigManager::kTransientDomain);
+	_hotspotDebug.setVisible(showsHotspots);
+	if (showsHotspots) {
+		_hotspotDebug._drawSurface.clear(_hotspotDebug._drawSurface.getTransparentColor());
+		_hotspotDebug.setNeedsRedraw(true);
+	}
 
 	_streams.process();
 

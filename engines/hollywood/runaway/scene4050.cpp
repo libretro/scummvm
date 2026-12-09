@@ -46,7 +46,7 @@ const byte kGrindCoffee[] = {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{227, 503, 7, {301, 339}, {0, 1}, {192, 484}, 4}, // 1: Door.
+	{227, 503, 7, {301, 339}, {0, 1}, {192, 484}, 4, false, false, true}, // 1: Door.
 	{311, 493, 7, {302, 303}, {0, 0}, {291, 470}}, // 2: Shelves.
 	{382, 529, 1, {304, 305}, {0, 1}, {490, 508}, 3}, // 3: Susan.
 	{395, 529, 1, {306, 307}, {0, 0}, {406, 493}}, // 4: Electric lathe.
@@ -164,8 +164,9 @@ bool Scene4050::applyCustomBackgroundPatches() {
 			_museum.susan == 1 ? 170 : _museum.susan == 3 ? 2 : 75)) {
 		return false;
 	}
-	_susanFrame = _museum.susan == 3 ? 1 : 0;
+	_susanFrame = _susanHoldingCoffee ? 143 : _museum.susan == 3 ? 1 : 0;
 	_susanTalking = false;
+	_susanPreparingReply = false;
 	_susanWorkCycles = 0;
 	_susanTick = _now;
 	return true;
@@ -228,6 +229,19 @@ void Scene4050::resumeAmbientAudio(bool entering) {
 	updateSusanToolSound();
 }
 
+bool Scene4050::prepareSpeech(byte person) {
+	_susanPreparingReply = false;
+	if (_game != kRunawayFullGame || person != 1 || _museum.susan >= 2 || _susanHoldingCoffee)
+		return true;
+	const byte first = _museum.susan == 1 ? 52 : 45;
+	const byte last = _museum.susan == 1 ? 79 : 72;
+	if ((_susanFrame == first - 1 && _now - _susanTick >= 80) || (_susanFrame >= first && _susanFrame < last)) {
+		return true;
+	}
+	_susanPreparingReply = true;
+	return false;
+}
+
 void Scene4050::advanceCustomGameplayLoop(uint32 delta) {
 	if (_susanSpeech.finished(_now) || busy() || _inventoryOpen || _museum.susan != 1) {
 		stopAmbientSpeech();
@@ -235,6 +249,13 @@ void Scene4050::advanceCustomGameplayLoop(uint32 delta) {
 	const bool complaining = !_susanSpeech.subtitle().empty();
 	if (_museum.susan >= 2) {
 		_susanFrame = 1;
+	} else if (_susanHoldingCoffee) {
+		_susanFrame = 143 + (speaker() == 1 ? speechFrame() : 0);
+	} else if (_susanPreparingReply) {
+		if (_now - _susanTick >= 80) {
+			_susanTick = _now;
+			advanceSusanIdle();
+		}
 	} else if (speaker() || complaining) {
 		_susanFrame = (_museum.susan == 1 ? 52 : 45) + (complaining ? _susanSpeech.frame(_now) : speechFrame());
 		_susanTalking = true;
@@ -271,6 +292,19 @@ void Scene4050::updateSusanToolSound() {
 }
 
 void Scene4050::advanceSusanIdle() {
+	if (_susanPreparingReply) {
+		if (_museum.susan == 1) {
+			if (_susanFrame == 33 || _susanFrame == 83 || _susanFrame == 101)
+				_susanFrame = 34;
+			else if (_susanFrame < 51 || _susanFrame >= 79)
+				++_susanFrame;
+		} else if (_susanFrame == 14 || _susanFrame == 27 || _susanFrame == 39 || _susanFrame == 74) {
+			_susanFrame = 41;
+		} else if (_susanFrame < 44 || _susanFrame >= 72) {
+			++_susanFrame;
+		}
+		return;
+	}
 	if (_museum.susan == 1) {
 		const bool idle = !busy() && !_walkPath.active() && !_inventoryOpen;
 		if (_susanFrame == 33 || _susanFrame == 83 || _susanFrame == 101) {
@@ -284,7 +318,7 @@ void Scene4050::advanceSusanIdle() {
 			if (idle) {
 				const SceneSpeechCue cue = _text.stageCue(33, _random.getRandomNumber(3));
 				if (cue.valid()) {
-					_susanSpeech.start(Common::U32String(_text.largeTextRecord(cue.textRecordId), Common::kDos850), cue.voiceSampleId, false, _now, _speechColors[1]);
+					_susanSpeech.start(Common::U32String(_text.largeTextRecord(cue.textRecordId), _strings.codePage()), cue.voiceSampleId, false, _now, _speechColors[1]);
 					_susanFrame = 52;
 					_susanTalking = true;
 				}
@@ -493,7 +527,9 @@ RunawayRoomScene::ActionResult Scene4050::dispatchCustomSceneAction(uint16 actio
 			return kHandled;
 		case 339: // Leave the laboratory.
 			// Alternate actor bank for the northwest-facing door handle gesture.
-			if (_game == kRunawayMuseumDemo) {
+			if (_skippingExit) {
+				finishCustomAnimation(action);
+			} else if (_game == kRunawayMuseumDemo) {
 				deferMuseumAction(339);
 			} else {
 				beginActorAnimation(339, 70, 11, 6);
@@ -515,9 +551,8 @@ RunawayRoomScene::ActionResult Scene4050::dispatchCustomSceneAction(uint16 actio
 		}
 		_museum.varnishSeen = 1;
 		_varnishTaken = true;
-		_inventory.add(9);
 		say(19);
-		say(19, 1);
+		pickUp(9, 19, 1);
 		return kHandled;
 	case 338: // Take the talcum powder.
 		if (!museumChapter() || !_museum.talcSeen) {
@@ -525,10 +560,7 @@ RunawayRoomScene::ActionResult Scene4050::dispatchCustomSceneAction(uint16 actio
 		}
 		_museum.talcSeen = 1;
 		_talcTaken = true;
-		_inventory.add(10);
-		if (museumChapter()) {
-			say(18, _random.getRandomNumber(2), true);
-		}
+		pickUp(10, museumChapter() ? 18 : 0xffff, _random.getRandomNumber(2), true);
 		return kBackgroundChanged;
 	default:
 		break;
@@ -544,9 +576,8 @@ void Scene4050::finishCustomAnimation(uint16 action) {
 		break;
 	case 326: // Leave the crucifix and collect the Mayan object.
 		_inventory.remove(7);
-		_inventory.add(8);
+		pickUp(8, 22, 1);
 		_museum.restoration = 1;
-		say(22, 1);
 		break;
 	case 328: // Ask Susan to say her name.
 		say(24);
@@ -571,6 +602,7 @@ void Scene4050::finishCustomAnimation(uint16 action) {
 		beginRoomAnimationRange(454, 15, 170, 117, 143, false);
 		return;
 	case 454: // Finish the exchange with Susan.
+		_susanHoldingCoffee = true;
 		say(26, 1);
 		say(26, 2, false, 1);
 		if (_restoredContent) {
@@ -589,7 +621,10 @@ void Scene4050::finishCustomAnimation(uint16 action) {
 		beginRoomAnimation(450, 23, 95, nullptr, 0, false);
 		return;
 	case 405: // Collect the restored crucifix.
-		_inventory.add(7);
+		pickUp(7);
+		deferMuseumAction(406);
+		return;
+	case 406:
 		startMuseumFilm(kCrucifixFilm);
 		return;
 	case 456: // Finish installing the ruby and approach Susan.

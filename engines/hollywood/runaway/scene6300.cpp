@@ -29,10 +29,10 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{1397, 456, 1, {301, 302}, {0, 3}, {1397, 456}, 6}, // 1: Stairs.
-	{40, 436, 7, {303, 304}, {0, 1}, {40, 436}, 4}, // 2: Door.
-	{389, 381, 7, {303, 305}, {0, 1}, {389, 381}, 4}, // 3: Door.
-	{644, 342, 7, {303, 306}, {0, 1}, {644, 342}, 4}, // 4: Door.
+	{1397, 456, 1, {301, 302}, {0, 3}, {1397, 456}, 6, false, false, true}, // 1: Stairs.
+	{40, 436, 7, {303, 304}, {0, 1}, {40, 436}, 4, false, false, true}, // 2: Door.
+	{389, 381, 7, {303, 305}, {0, 1}, {389, 381}, 4, false, false, true}, // 3: Door.
+	{644, 342, 7, {303, 306}, {0, 1}, {644, 342}, 4, false, false, true}, // 4: Door.
 	{741, 518, 7, {307, 308}, {0, 0}, {726, 495}}, // 5: Crane controls.
 	{0, 0, 0, {309, 310}, {0, 0}, {778, 599}}, // 6: Statue.
 	{862, 438, 7, {311, 312}, {0, 0}, {930, 417}}, // 7: Apparatus.
@@ -284,7 +284,9 @@ void Scene6300::drawCustomForegroundComposite(Graphics::ManagedSurface &viewport
 		_torchAnimation.draw(viewport, _town.kevinAway && !_town.blowtorchTaken ? 0 : 1, _camera.x, 0);
 		drawKevin(viewport);
 	}
-	if (!_town.statueLowered && !((_roomAction == 448 || _roomAction == 409) && drawingRoomAnimation())) {
+	if (_lookingAtStatue) {
+		_actionAnimation.draw(viewport, 84, _camera.x, 0);
+	} else if (!_town.statueLowered && !((_roomAction == 448 || _roomAction == 409) && drawingRoomAnimation())) {
 		_statueAnimation.draw(viewport, 0, _camera.x, 0);
 	}
 	if (_roomAction == 422 && drawingRoomAnimation() && _actionStep >= 53) {
@@ -412,7 +414,12 @@ RunawayRoomScene::ActionResult Scene6300::dispatchCustomSceneAction(uint16 actio
 		say(8, _town.catapult != 0);
 		break;
 	case 313: // Examine the catapult release lever.
-		say(9, _town.catapult != 0);
+		if (_town.catapult && _town.kevinAway) {
+			// Reuse the catapult description once Saturn's warning no longer applies.
+			say(7, 1);
+		} else {
+			say(9, _town.catapult != 0);
+		}
 		break;
 	case 314: // Fire the paint bucket or the statue.
 		if (_town.catapult == 1 || _town.catapult == 3) {
@@ -546,7 +553,12 @@ RunawayRoomScene::ActionResult Scene6300::dispatchCustomSceneAction(uint16 actio
 		setRoomAnimationOverlay(25, 16, hand, ARRAYSIZE(hand));
 		break;
 	}
-	case 1448: { // Lower the statue onto the catapult.
+	case 1448: // Check the statue's position above the catapult.
+		_lookingAtStatue = true;
+		beginHeadMovement(460, RunawayHeadMovement::kRight, 1);
+		break;
+	case 460: { // Lower the statue onto the catapult.
+		_lookingAtStatue = false;
 		say(4, 9);
 		_audio.playEffect(43);
 		beginRoomAnimation(409, 21, 90);
@@ -569,7 +581,7 @@ RunawayRoomScene::ActionResult Scene6300::dispatchCustomSceneAction(uint16 actio
 		static const byte brian[] = {19};
 		setRoomAnimationOverlay(26, 20, brian, ARRAYSIZE(brian));
 		say(10, _town.catapult ? 1 : 10);
-		_actionHoldSpeech = _actionLoopSpeech = true;
+		_actionParallel = true;
 		break;
 	}
 	case 1415: // Follow the projectile to the bank.
@@ -635,8 +647,7 @@ RunawayRoomScene::ActionResult Scene6300::dispatchCustomSceneAction(uint16 actio
 		return kBackgroundChanged;
 	case 430: // Collect the blowtorch.
 		_town.blowtorchTaken = 1;
-		_inventory.add(15);
-		say(23, 1);
+		pickUp(15, 23, 1);
 		return kBackgroundChanged;
 	case 1333: // The oil can is filled with water.
 		_inventory.town().oilCanFull = 1;
@@ -738,13 +749,11 @@ RunawayRoomScene::ActionResult Scene6300::dispatchCustomSceneAction(uint16 actio
 		deferTownAction(440);
 		return kBackgroundChanged;
 	case 440: // Collect the concentrate, one-liter bottle, and measuring tubes.
-		_inventory.add(12);
-		say(29, 33);
+		pickUp(12, 29, 33);
 		say(29, 34);
-		_inventory.add(25);
-		_inventory.add(26);
-		_inventory.add(24);
-		say(29, 35);
+		addInventoryItem(25);
+		addInventoryItem(26);
+		pickUp(24, 29, 35);
 		_kevinTalking = false;
 		break;
 	default:
@@ -774,16 +783,10 @@ void Scene6300::handleAnimationFrameHook() {
 	}
 	if (_roomAction == 414 && _actionStep == 15) {
 		_audio.playEffectAt(26, Common::Point(846, 200), 100, 1);
-	} else if (_roomAction == 415 && _actionStep == _actionFrames.size() - 1) {
-		// Keep the final launch frame until Brian finishes his line.
-		_actionLoopSpeech = false;
-		_actionStarted = _now;
 	} else if (_roomAction == 445 || _roomAction == 449) {
 		if (_actionFrames[_actionStep] == 14) {
 			say(28, _roomAction == 445 ? 9 : 10, false, 1);
-			_actionHoldSpeech = _actionLoopSpeech = true;
-		} else if (_actionStep == _actionFrames.size() - 1) {
-			_actionLoopSpeech = false;
+			_actionParallel = true;
 		}
 	} else if (_roomAction == 422 && _actionStep == 52) {
 		_audio.playEffect(31);

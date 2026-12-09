@@ -21,25 +21,59 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
 #include "ngi/behavior.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/font.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/sc03controller.h"
+#include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/inventory.h"
+#include "ngi/input.h"
 
 namespace NGI {
 
-void NGIEngine::setSwallowedEggsState() {
-	GameVar *v = _gameLoader->_gameVar->getSubVarByName("OBJSTATES")->getSubVarByName(sO_GulpedEggs);
+// the egg states: Windows keeps them under the object, Android under ENUMSTATES (GetLogicStatePtr)
+static GameVar *scene03_eggVariable(const char *name) {
+	GameVar *v = g_ngi->_gameLoader->_gameVar->getSubVarByName("OBJSTATES")->getSubVarByName(sO_GulpedEggs);
 
-	g_vars->swallowedEgg1 = v->getSubVarByName(sO_Egg1);
-	g_vars->swallowedEgg2 = v->getSubVarByName(sO_Egg2);
-	g_vars->swallowedEgg3 = v->getSubVarByName(sO_Egg3);
+	if (g_ngi->isAndroidFullPipe())
+		v = v->getSubVarByName("ENUMSTATES");
+
+	return v->getSubVarByName(name);
+}
+
+// Android: hint over the scene with the eggs still needed (CSc03Controller +244 time, +248 text)
+static const int kEatenHintDuration = 4000;
+
+static void scene03_showEatenHint(const char *stringId) {
+	const Common::Path directory(Common::String("data/res_") + g_ngi->getResourceLocale());
+	if (!g_vars->scene03_hintFont) {
+		g_vars->scene03_hintFont = new BitmapFont();
+		if (!g_vars->scene03_hintFont->load(directory.join("Fonts/task_dlg_19.fnt"))) {
+			delete g_vars->scene03_hintFont;
+			g_vars->scene03_hintFont = nullptr;
+		}
+	}
+
+	TextContainer strings;
+	strings.load(directory);
+	g_vars->scene03_hintText = strings.getText(stringId);
+	g_vars->scene03_hintTimer = 0;
+}
+
+void NGIEngine::setSwallowedEggsState() {
+	g_vars->swallowedEgg1 = scene03_eggVariable(sO_Egg1);
+	g_vars->swallowedEgg2 = scene03_eggVariable(sO_Egg2);
+	g_vars->swallowedEgg3 = scene03_eggVariable(sO_Egg3);
 
 	g_vars->swallowedEgg1->_value.intValue = 0;
 	g_vars->swallowedEgg2->_value.intValue = 0;
@@ -50,7 +84,7 @@ void scene03_initScene(Scene *sc) {
 	debugC(1, kDebugSceneLogic, "scene03_initScene()");
 
 #if 0
-	Inventory *inv = getGameLoaderInventory();
+	Inventory2 *inv = getGameLoaderInventory();
 	inv->addItem(ANI_INV_EGGAPL, 1);
 	inv->addItem(ANI_INV_EGGDOM, 1);
 	inv->addItem(ANI_INV_EGGCOIN, 1);
@@ -62,37 +96,55 @@ void scene03_initScene(Scene *sc) {
 	g_vars->scene03_eggeater = sc->findAniObjectById(ANI_EGGEATER, -1);
 	g_vars->scene03_domino = sc->findAniObjectById(ANI_DOMINO_3, -1);
 
-	GameVar *v = g_nmi->_gameLoader->_gameVar->getSubVarByName("OBJSTATES")->getSubVarByName(sO_GulpedEggs);
+	g_vars->swallowedEgg1 = scene03_eggVariable(sO_Egg1);
+	g_vars->swallowedEgg2 = scene03_eggVariable(sO_Egg2);
+	g_vars->swallowedEgg3 = scene03_eggVariable(sO_Egg3);
 
-	g_vars->swallowedEgg1 = v->getSubVarByName(sO_Egg1);
-	g_vars->swallowedEgg2 = v->getSubVarByName(sO_Egg2);
-	g_vars->swallowedEgg3 = v->getSubVarByName(sO_Egg3);
+	if (g_ngi->isAndroidFullPipe()) {
+		uint32 buttonId;
+		if (g_ngi->_gameProject->_objectIds.findId("ST_LBN_2N", buttonId))
+			g_ngi->lift_setButton(sO_Level2, buttonId);
+		// CSc03Controller::OnShow: the hint over the scene is hidden
+		g_vars->scene03_hintTimer = -1;
+		g_vars->scene03_hintText.clear();
+	} else {
+		g_ngi->lift_setButton(sO_Level2, ST_LBN_2N);
+	}
 
-	g_nmi->lift_setButton(sO_Level2, ST_LBN_2N);
-
-	g_nmi->lift_init(sc, QU_SC3_ENTERLIFT, QU_SC3_EXITLIFT);
+	g_ngi->lift_init(sc, QU_SC3_ENTERLIFT, QU_SC3_EXITLIFT);
 
 	debugC(2, kDebugSceneLogic, "scene03: egg1: %d egg2: %d egg3: %d", g_vars->swallowedEgg1->_value.intValue,
 		g_vars->swallowedEgg2->_value.intValue, g_vars->swallowedEgg3->_value.intValue);
 }
 
 void scene03_setEaterState() {
-	if (g_nmi->getStateId(sO_EggGulperGaveCoin) == g_nmi->getStateValue(sO_EggGulperGaveCoin, sO_Yes)) {
-		g_nmi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_SLIM, QU_EGTR_SLIMSHOW, 0);
-		g_nmi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_MID1, QU_EGTR_MD1_SHOW, 0);
-		g_nmi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_MID2, QU_EGTR_MD2_SHOW, 0);
+	if (g_ngi->getStateId(sO_EggGulperGaveCoin) == g_ngi->getStateValue(sO_EggGulperGaveCoin, sO_Yes)) {
+		if (g_ngi->isAndroidFullPipe()) {
+			// CSc03Controller::UpdateBehavior: queues QU_EGTR_SLIMSHOW, QU_EGTR_MD1_SHOW, QU_EGTR_MD2_SHOW
+			BehaviorController *behavior = g_ngi->_currentScene->_behaviorController.get();
+			if (behavior) {
+				behavior->enableMoves(g_vars->scene03_eggeater, QU_EGTR_SLIMSHOW, false);
+				behavior->enableMoves(g_vars->scene03_eggeater, QU_EGTR_MD1_SHOW, false);
+				behavior->enableMoves(g_vars->scene03_eggeater, QU_EGTR_MD2_SHOW, false);
+			}
+			return;
+		}
+
+		g_ngi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_SLIM, QU_EGTR_SLIMSHOW, 0);
+		g_ngi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_MID1, QU_EGTR_MD1_SHOW, 0);
+		g_ngi->_behaviorManager->enableAni(g_vars->scene03_eggeater, ST_EGTR_MID2, QU_EGTR_MD2_SHOW, 0);
 	}
 }
 
 int scene03_updateCursor() {
-	g_nmi->updateCursorCommon();
+	g_ngi->updateCursorCommon();
 
-	if (g_nmi->_cursorId == PIC_CSR_DEFAULT && g_nmi->_objectIdAtCursor == PIC_SC3_DOMIN && g_vars->scene03_domino) {
+	if (g_ngi->_cursorId == PIC_CSR_DEFAULT && g_ngi->_objectIdAtCursor == PIC_SC3_DOMIN && g_vars->scene03_domino) {
 		if (g_vars->scene03_domino->_flags & 4)
-			g_nmi->_cursorId = PIC_CSR_ITN;
+			g_ngi->_cursorId = PIC_CSR_ITN;
 	}
 
-	return g_nmi->_cursorId;
+	return g_ngi->_cursorId;
 }
 
 void sceneHandler03_eaterFat() {
@@ -108,15 +160,19 @@ void sceneHandler03_addLastEaten(int item) {
 
 	if (!g_vars->swallowedEgg1->_value.intValue) {
 		g_vars->swallowedEgg1->_value.intValue = item;
+		if (g_ngi->isAndroidFullPipe())
+			scene03_showEatenHint("STR_SC3_GIVE_ONE_EGG");
 		debugC(2, kDebugSceneLogic, "scene03: setting egg1: %d", g_vars->swallowedEgg1->_value.intValue);
 	} else if (!g_vars->swallowedEgg2->_value.intValue) {
 		g_vars->swallowedEgg2->_value.intValue = item;
+		if (g_ngi->isAndroidFullPipe())
+			scene03_showEatenHint("STR_SC3_GIVE_TWO_EGG");
 		debugC(2, kDebugSceneLogic, "scene03: setting egg2: %d", g_vars->swallowedEgg2->_value.intValue);
 	} else if (!g_vars->swallowedEgg3->_value.intValue) {
 		g_vars->swallowedEgg3->_value.intValue = item;
 		debugC(2, kDebugSceneLogic, "scene03: setting egg3: %d", g_vars->swallowedEgg3->_value.intValue);
 
-		g_nmi->setState(sO_EggGulperGaveCoin, g_nmi->getStateValue(sO_EggGulperGaveCoin, sO_Yes));
+		g_ngi->setState(sO_EggGulperGaveCoin, g_ngi->getStateValue(sO_EggGulperGaveCoin, sO_Yes));
 
 		scene03_setEaterState();
 	}
@@ -138,22 +194,25 @@ int sceneHandler03_swallowedEgg1State() {
 void sceneHandler03_giveCoin(Command *ex) {
 	debugC(2, kDebugSceneLogic, "scene03: giveCoin");
 
-	MessageQueue *mq = g_nmi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
+	MessageQueue *mq = g_ngi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
 
 	if (mq && mq->getCount() > 0) {
 		Command *ex0 = mq->getCommandByIndex(0);
 		Command *ex1 = mq->getCommandByIndex(1);
 
 		if (sceneHandler03_swallowedEgg1State()) {
-			ex0->_cmd = 1;
-			ex1->_cmd = 1;
+			ex0->_cmd = kCmdStartMovement;
+			ex1->_cmd = kCmdStartMovement;
 
-			getGameLoaderInventory()->removeItem(ANI_INV_COIN, 1);
+			if (g_ngi->usesXMLProject())
+				g_ngi->_inventory->removeItem("ANI_INV_COIN", -1);
+			else
+				getGameLoaderInventory()->removeItem(ANI_INV_COIN, 1);
 		} else {
-			ex0->_cmd = 0;
+			ex0->_cmd = kCmdNone;
 			ex0->_excFlags |= 1;
 
-			ex1->_cmd = 0;
+			ex1->_cmd = kCmdNone;
 			ex1->_excFlags |= 1;
 
 			g_vars->scene03_eggeater->_flags &= 0xFF7Fu;
@@ -162,7 +221,7 @@ void sceneHandler03_giveCoin(Command *ex) {
 }
 
 void sceneHandler03_goLadder() {
-	handleObjectInteraction(g_nmi->_aniMan, g_nmi->_currentScene->findPictureObjectById(PIC_SC3_LADDER, 0), 0);
+	handleObjectInteraction(g_ngi->_aniMan, g_ngi->_currentScene->findPictureObjectById(PIC_SC3_LADDER, 0), 0);
 }
 
 void sceneHandler03_pushEggStack() {
@@ -190,7 +249,7 @@ void sceneHandler03_releaseEgg() {
 void sceneHandler03_doTakeEgg(Command *ex) {
 	debugC(2, kDebugSceneLogic, "scene03: taking egg");
 
-	MessageQueue *mq = g_nmi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
+	MessageQueue *mq = g_ngi->_globalMessageQueueList->getMessageQueueById(ex->_parId);
 
 	if (mq && mq->getCount() > 0) {
 		Command *ex0 = mq->getCommandByIndex(0);
@@ -201,6 +260,9 @@ void sceneHandler03_doTakeEgg(Command *ex) {
 		if (egg1 && ex0) {
 			ex0->_parentId = egg1;
 			sceneHandler03_pushEggStack();
+			// CSc03Controller::DoTakeEgg: giving the glass egg back completes the hint 2_03
+			if (g_ngi->isAndroidFullPipe() && egg1 == ANI_INV_EGGGLS)
+				g_ngi->setState("\xcf\xee\xe4\xf1\xea\xe0\xe7\xea\xe0\x5f\x32\x5f\x30\x33", 0);
 		}
 
 		if ( g_vars->swallowedEgg1->_value.intValue == ANI_INV_EGGAPL
@@ -211,45 +273,87 @@ void sceneHandler03_doTakeEgg(Command *ex) {
 			if (ex1->_objtype == kObjTypeObjstateCommand) {
 				ObjstateCommand *com = static_cast<ObjstateCommand *>(ex1);
 
-				com->_value = g_nmi->getStateValue(sO_EggGulper, sO_WantsNothing);
+				com->_value = g_ngi->getStateValue(sO_EggGulper, sO_WantsNothing);
+			} else if (ex1->_cmd == kCmdSetLogic) {
+				// the XML SET_LOGIC command keeps the state in the message number
+				ex1->_messageNum = g_ngi->getStateValue(sO_EggGulper, sO_WantsNothing);
 			}
 		}
 	}
 }
 
+// CSc03Controller::OnTakeCoin: the egg eater wants nothing more, its coin queue stops
+static void sceneHandler03_onTakeCoin() {
+	g_ngi->setState(sO_EggGulper, g_ngi->getStateValue(sO_EggGulper, sO_WantsNothing));
+
+	BehaviorController *behavior = g_ngi->_currentScene->_behaviorController.get();
+	if (behavior)
+		behavior->enableMoves(g_vars->scene03_eggeater, 5334, false); // 0x14D6
+
+	g_ngi->_taskManager->deactivateTask("FIND_COIN_SC3");
+	g_ngi->_taskManager->activateTask("FIND_EXIT_BOTLE_SC4");
+}
+
+// The messages that the Android scene 3 identifies by name (CSc03Controller::OnMessage)
+static bool sceneHandler03_namedMessage(const Common::String &name) {
+	Scene *scene = g_ngi->_currentScene;
+	if (name == "MSG_SC3_MOVEEGGEATER") {
+		g_vars->scene03_eggeater->setPos(609, 424);
+		g_vars->scene03_eggeater->_z = 60;
+		return true;
+	}
+	if (name == "MSG_SC4_HIDEBOOT" || name == "MSG_HIDE_BOX") {
+		// ids 0x40B, 0x3FC
+		AniObject *ani = scene->findAniObjectById(name == "MSG_SC4_HIDEBOOT" ? 1035 : 1020, 0);
+		if (ani)
+			ani->_flags &= ~4;
+		return true;
+	}
+	return false;
+}
+
 int sceneHandler03(Command *ex) {
-	if (ex->_cmd != 17 && ex->_messageNum != 33)
+	if (ex->_cmd != kCmdMessage && ex->_messageNum != kMsgUpdate)
 		debugC(3, kDebugSceneLogic, "scene03: got message: kind %d, num: %d", ex->_cmd, ex->_messageNum);
 
-	if (ex->_cmd != 17) {
-		if (ex->_cmd == 57)
+	if (ex->_cmd != kCmdMessage) {
+		if (ex->_cmd == kCmdRemoveInvItem)
 			sceneHandler03_giveItem(ex);
 		return 0;
 	}
 
+	if (g_ngi->isAndroidFullPipe() && !ex->_messageName.empty() && sceneHandler03_namedMessage(ex->_messageName))
+		return 0;
+
 	switch (ex->_messageNum) {
 	case MSG_LIFT_EXITLIFT:
-		g_nmi->lift_exitSeq(ex);
+		g_ngi->lift_exitSeq(ex);
 		break;
 
 	case MSG_LIFT_CLOSEDOOR:
-		g_nmi->lift_closedoorSeq();
+		g_ngi->lift_closedoorSeq();
 		break;
 
 	case MSG_SC3_ONTAKECOIN:
-		sceneHandler03_eaterFat();
+		if (g_ngi->isAndroidFullPipe())
+			sceneHandler03_onTakeCoin();
+		else
+			sceneHandler03_eaterFat();
 		break;
 
 	case MSG_LIFT_STARTEXITQUEUE:
-		g_nmi->lift_startExitQueue();
+		g_ngi->lift_startExitQueue();
 		break;
 
 	case MSG_SC3_RELEASEEGG:
-		sceneHandler03_releaseEgg();
+		if (g_ngi->isAndroidFullPipe())
+			g_vars->scene03_eggeater->_flags |= 4; // CSc03Controller::PrepareReleaseEgg
+		else
+			sceneHandler03_releaseEgg();
 		break;
 
 	case MSG_LIFT_CLICKBUTTON:
-		g_nmi->lift_clickButton();
+		g_ngi->lift_clickButton();
 		break;
 
 	case MSG_SC3_HIDEDOMINO:
@@ -261,7 +365,7 @@ int sceneHandler03(Command *ex) {
 		break;
 
 	case MSG_LIFT_GO:
-		g_nmi->lift_goAnimation();
+		g_ngi->lift_goAnimation();
 		break;
 
 	case MSG_SC3_UTRUBACLICK:
@@ -272,27 +376,27 @@ int sceneHandler03(Command *ex) {
 		sceneHandler03_giveCoin(ex);
 		break;
 
-	case 64:
-		g_nmi->lift_hoverButton(ex);
+	case kMsgResetDest:
+		g_ngi->lift_hoverButton(ex);
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
-			AniObject *ani = g_nmi->_currentScene->findAniObjectAtPos(ex->_sceneClickX, ex->_sceneClickY);
+			AniObject *ani = g_ngi->_currentScene->findAniObjectAtPos(ex->_sceneClickX, ex->_sceneClickY);
 			if (ani && ani->_id == ANI_LIFTBUTTON) {
-				g_nmi->lift_animateButton(ani);
-				ex->_cmd = 0;
+				g_ngi->lift_animateButton(ani);
+				ex->_cmd = kCmdNone;
 
 				return 0;
 			}
 
-			if (g_nmi->_currentScene->getPictureObjectIdAtPos(ex->_sceneClickX, ex->_sceneClickY) == PIC_SC3_DOMIN) {
+			if (g_ngi->_currentScene->getPictureObjectIdAtPos(ex->_sceneClickX, ex->_sceneClickY) == PIC_SC3_DOMIN) {
 				if (g_vars->scene03_domino)
 					if (g_vars->scene03_domino->_flags & 4)
-						if (g_nmi->_aniMan->isIdle())
-							if (!(g_nmi->_aniMan->_flags & 0x100) && g_nmi->_msgObjectId2 != g_vars->scene03_domino->_id) {
-								handleObjectInteraction(g_nmi->_aniMan, g_vars->scene03_domino, ex->_param);
-								ex->_cmd = 0;
+						if (g_ngi->_aniMan->isIdle())
+							if (!(g_ngi->_aniMan->_flags & 0x100) && g_ngi->_msgObjectId2 != g_vars->scene03_domino->_id) {
+								handleObjectInteraction(g_ngi->_aniMan, g_vars->scene03_domino, ex->_param);
+								ex->_cmd = kCmdNone;
 
 								return 0;
 							}
@@ -300,23 +404,32 @@ int sceneHandler03(Command *ex) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
 			int res = 0;
 
-			if (g_nmi->_aniMan2) {
-				if (g_nmi->_aniMan2->_x < g_nmi->_sceneRect.left + 200)
-					g_nmi->_currentScene->_x = g_nmi->_aniMan2->_x - g_nmi->_sceneRect.left - 300;
+			// Android: CFPController scrolls, Scene::update runs behaviors; CSc03Controller::OnUpdate: hint
+			if (g_ngi->isAndroidFullPipe()) {
+				if (g_vars->scene03_hintTimer != -1 && g_ngi->_tutorialManager->isTutorialCompleted()) {
+					const int time = g_vars->scene03_hintTimer + (int)ex->_param;
+					g_vars->scene03_hintTimer = time < kEatenHintDuration ? time : -1;
+				}
+				break;
+			}
 
-				if (g_nmi->_aniMan2->_x > g_nmi->_sceneRect.right - 200)
-					g_nmi->_currentScene->_x = g_nmi->_aniMan2->_x - g_nmi->_sceneRect.right + 300;
+			if (g_ngi->_aniMan2) {
+				if (g_ngi->_aniMan2->pivotX() < g_ngi->_sceneRect.left + 200)
+					g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.left - 300;
+
+				if (g_ngi->_aniMan2->pivotX() > g_ngi->_sceneRect.right - 200)
+					g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.right + 300;
 
 				res = 1;
 			}
 
-			g_nmi->_behaviorManager->update();
+			g_ngi->_behaviorManager->update();
 
-			g_nmi->startSceneTrack();
+			g_ngi->startSceneTrack();
 
 			return res;
 		}

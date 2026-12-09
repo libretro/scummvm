@@ -28,6 +28,8 @@
 
 namespace NGI {
 
+class XmlNode;
+
 class Sound : public MemoryObject {
 	int _id;
 	int _flags = 0;
@@ -40,7 +42,8 @@ public:
 	int16 _objectId;
 
 	Sound();
-	Sound(int id, const Common::Path &path, int flags);
+	/** CSound::CSound (124A5C): the SOUND node of the scene; +4 (streamed) is flags == kMusic */
+	Sound(const XmlNode &node, int sceneId);
 	~Sound() override;
 
 	virtual bool load(MfcArchive &file, NGIArchive *archive);
@@ -51,14 +54,45 @@ public:
 	Audio::SoundHandle *getHandle() const { return _handle; }
 	bool isPlaying() const;
 
-	void play(int loop, int creator = 0);
+	// CSound::Play (125338): the volume and pan are 0..100 for 201509, below 0 means the settings;
+	// the scene is the one that is current when it is 0
+	void play(int loop, int creator = 0, float volume = -1, float pan = -1, int sceneId = 0);
 	void unload();
 	int getVolume();
+	/** CSound::IsPlayed (124C54): runs or is paused (music: always once started), in the scene */
+	bool isPlayed(int sceneId) const;
+	/** CSound::Stop (124BEC): stops every source of the sound and forgets the scene (+68) */
 	void stop();
+	/** CSound::Update (124C90): a started sound that is not looped and no longer plays is stopped */
+	void update();
 	void pause(bool paused);
 
 	void setPanAndVolumeByStaticAni();
 	void attenuate(int vol, int pan);
+	// 201509: CSound::Attenuate (124D40) with volume and pan 0..100, the one without them (1250DC)
+	// takes the volume of the settings, CSound::AttenuateByFlag (125108)
+	void attenuate(float volume, float pan);
+	void attenuate();
+	void attenuateByFlag(int flags);
+
+	/** CSound::isLooped (+64): the sound was started with a loop */
+	bool isLooped() const { return _looped; }
+	/** CSound +68: the scene that was current when the sound was started (CSound::Play) */
+	int getSceneId() const { return _sceneId; }
+
+private:
+	// the gain curve of the original and the pan as the mixer takes them
+	static void mixerValues(float volume, float pan, byte &channelVolume, int8 &balance);
+
+	bool _looped = false;
+	int _sceneId = 0;
+	bool _hasSource = false; // CSound +44: a source was started and not stopped since
+	bool _loaded = false; // CSound +76
+
+	// CSound::Load (124B68): an effect is read once, the music streams from its file
+	void loadSample();
+	// CSound::Unload (124B90)
+	void unloadSample();
 };
 
 class SoundList : public CObject {
@@ -72,7 +106,8 @@ class SoundList : public CObject {
 
 	int getCount() { return _soundItems.size(); }
 	Sound &getSoundByIndex(int idx) { return *_soundItems[idx]; }
-	void addSound(int id, const Common::Path &path, int flags);
+	/** CScene::Init: the sound of a SOUND node joins the list */
+	void addSound(Sound *sound);
 	void stopByCreator(int objectId);
 	Sound *getSound(int id);
 };

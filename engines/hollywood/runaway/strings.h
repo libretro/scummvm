@@ -24,6 +24,7 @@
 
 #include "common/hash-str.h"
 #include "common/language.h"
+#include "common/str-enc.h"
 #include "common/ustr.h"
 
 namespace Common {
@@ -32,8 +33,8 @@ class Archive;
 
 namespace Hollywood {
 
-// Original executable labels are compiled from PO catalogs into hollywood.dat.
-// Dialogue and subtitles remain in RESOURCE.003.
+// Original executable labels and teaser captions are compiled from PO catalogs
+// into hollywood.dat. Dialogue remains in RESOURCE.003.
 class RunawayStrings {
 public:
 	enum TextId {
@@ -56,12 +57,17 @@ public:
 		kMakeshiftBullet, kPileOfMakeshiftBullets,
 		kMendedStrap, kBottleWithWater, kBottleWithGasoline, kFilledMeasuringTube,
 		kPolishedStone, kStoneOfLight, kMakeshiftMortar, kSteamOutletLever, kPressureWheel,
-		kMakeshiftMiningTool, kHotScalpel, kOpenPods, kPutPlanIntoAction, kGoTo, kTextCount
+		kMakeshiftMiningTool, kHotScalpel, kOpenPods, kPutPlanIntoAction, kGoTo,
+		kVideoDefinition, kHigh, kLow, kTeaserBrianReturns, kTeaserComingSoon, kTextCount
 	};
 	explicit RunawayStrings(Common::Language language) : _language(language) {}
 	Common::Language language() const { return _language; }
+	Common::CodePage codePage() const { return codePage(_language); }
+	static Common::CodePage codePage(Common::Language language);
 	bool load();
 	Common::U32String text(TextId id) const;
+	Common::U32String menuText(TextId id, bool fullGame) const;
+	Common::U32String menuHelp(const char *control) const;
 	Common::U32String itemName(byte chapter, byte item) const;
 	Common::U32String hotspotName(uint16 scene, byte hotspot) const;
 	Common::U32String sceneActionCaption(uint16 scene, byte hotspot, byte item, bool look, const char *variant = nullptr) const;

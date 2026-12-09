@@ -33,9 +33,9 @@ const Common::Point kDoor(1104, 377);
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{2591, 229, 0, {301, 302}, {0, 0}, {2662, 186}, 5}, // 1: Path to the trailer.
+	{2591, 229, 0, {301, 302}, {0, 0}, {2662, 186}, 5, false, false, true}, // 1: Path to the trailer.
 	{0, 0, 0, {303, 304}, {0, 0}, {1063, 351}}, // 2: Trailer.
-	{1104, 377, 7, {305, 306}, {0, -1}, {1063, 351}}, // 3: Door.
+	{1104, 377, 7, {305, 306}, {0, -1}, {1063, 351}, 0, false, false, true}, // 3: Door.
 	{1138, 373, 0, {308, 309}, {1, 1}, {1138, 357}}, // 4: Tray.
 	{0, 0, 0, {310, 311}, {0, 0}, {0, 0}} // 5: Wooden bridge.
 };
@@ -77,8 +77,8 @@ namespace Runaway {
 
 Scene8400::Scene8400(RunawayAudio &audio, RunawayInventory &inventory, const RunawayStrings &strings, RunawayGameType game) :
 	RunawayRoomScene(audio, inventory, strings, game) {
-	_speechColors[1] = 27; // Gustav.
-	_speechColors[2] = 22; // Feodor.
+	_speechColors[1] = 22; // Feodor.
+	_speechColors[2] = 27; // Gustav.
 }
 
 byte Scene8400::actionCursor(byte id) const {
@@ -87,8 +87,8 @@ byte Scene8400::actionCursor(byte id) const {
 
 bool Scene8400::loadCustomResources() {
 	return _door.load(_archive, 4, 3) && _scenery.load(_archive, 9, 123) &&
-		_parkedCar.load(_archive, 10, 2) && _feodor.load(_archive, 11, 126) &&
-		_gustav.load(_archive, 12, 99) && _arrivingCar.load(_archive, 13, 111) && _brian.load(_archive, 15, 39);
+		_parkedCar.load(_archive, 10, 2) && _gustav.load(_archive, 11, 126) &&
+		_feodor.load(_archive, 12, 99) && _arrivingCar.load(_archive, 13, 111) && _brian.load(_archive, 15, 39);
 }
 
 void Scene8400::applyCustomHotspotState() {
@@ -114,7 +114,7 @@ void Scene8400::runCustomEntrySequence() {
 	if (_entryScene == 8403) {
 		_cinematic = true;
 		setCameraX(1568);
-		beginRoomAnimationRange(420, 15, 39, 0, 14);
+		beginRoomAnimationRange(420, 15, 39, 0, 14, true, 60);
 	} else if (_entryScene == 8401 || _entryScene == 8402) {
 		_position = kDoor;
 		_walkPath.reset(_position);
@@ -123,7 +123,7 @@ void Scene8400::runCustomEntrySequence() {
 		if (_entryScene == 8402) {
 			_carParked = false;
 		}
-		beginRoomAnimation(410, 6, 36);
+		beginRoomAnimation(410, 6, 36, nullptr, 0, true, 60);
 	} else {
 		_facing = 5;
 		walkTo(kTrailEnd, 5, true);
@@ -160,16 +160,18 @@ void Scene8400::advanceCustomGameplayLoop(uint32 delta) {
 			_cameraTarget = -1;
 		}
 	}
-	while ((_carMoving || _gangstersEntering) && _now - _castTick >= 80) {
+	while (_carMoving && _now - _castTick >= 60) {
+		_castTick += 60;
+		_carMoving = ++_carFrame < 110;
+	}
+	while (_gangstersEntering && _now - _castTick >= 80) {
 		_castTick += 80;
-		if (_carMoving && ++_carFrame == 110) {
-			_carMoving = false;
-			_carParked = true;
-		}
-		if (_gangstersEntering) {
-			_gustavFrame = MIN<uint>(31, _gustavFrame + 1);
-			_feodorFrame = MIN<uint>(20, _feodorFrame + 1);
-			_gangstersEntering = _gustavFrame < 31;
+		_gustavFrame = MIN<uint>(20, _gustavFrame + 1);
+		if (_feodorFrame < 31) {
+			++_feodorFrame;
+		} else {
+			_gangstersEntering = false;
+			say(20, 4, false, 1);
 		}
 	}
 }
@@ -179,8 +181,8 @@ bool Scene8400::updateCustomSequence() {
 }
 
 void Scene8400::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) {
-	_door.draw(viewport, _doorFrame, _camera.x, 0);
 	_scenery.draw(viewport, _sceneryFrame, _camera.x, 0);
+	_door.draw(viewport, _doorFrame, _camera.x, 0);
 	_parkedCar.draw(viewport, _carParked ? 0 : 1, _camera.x, 0);
 }
 
@@ -189,8 +191,8 @@ void Scene8400::drawCustomForegroundComposite(Graphics::ManagedSurface &viewport
 		_arrivingCar.draw(viewport, _carFrame, _camera.x, 0);
 	}
 	if (_gangstersVisible) {
-		_gustav.draw(viewport, _gustavFrame + (!_gangstersEntering && speaker() == 1 ? speechFrame() : 0), _camera.x, 0);
-		_feodor.draw(viewport, _feodorFrame + (!_gangstersEntering && speaker() == 2 ? speechFrame() : 0), _camera.x, 0);
+		_feodor.draw(viewport, _feodorFrame + (!_gangstersEntering && speaker() == 1 ? speechFrame() : 0), _camera.x, 0);
+		_gustav.draw(viewport, _gustavFrame + (!_gangstersEntering && speaker() == 2 ? speechFrame() : 0), _camera.x, 0);
 	}
 	if (_brianPose >= 0 && !drawingRoomAnimation()) {
 		const uint mouth = _brianPose == 14 && speaking() && !speaker() ? speechFrame() : 0;
@@ -209,8 +211,13 @@ float Scene8400::actorHeight() const {
 }
 
 void Scene8400::setupActorDepth(RunawayActor::RenderParams &params) const {
+	// Rounded steps can miss the one-pixel trail. An empty mask pixel must
+	// not put Brian behind the rocks when he is on the path in front of them.
+	Common::Point floor = _position;
+	RunawayWalkMap(_background.w, _background.h, _mask, _originalMaps).projectToFloor(floor);
+	const byte zone = _originalMaps[_mask[floor.y * _background.w + floor.x]];
 	params.depthY[1] = 599;
-	params.depthY[2] = walkZone() < 8 ? 599 : 0;
+	params.depthY[2] = zone < 8 ? 599 : 0;
 }
 
 void Scene8400::findWalkPath(Common::Point target) {
@@ -237,14 +244,18 @@ const char *Scene8400::actionCaptionVariant(byte id, bool look, byte item) const
 }
 
 void Scene8400::enterTrailer() {
-	walkTo(kDoor, 7, false, true);
-	beginRoomAnimation(307, 5, 37);
+	if (_skippingExit) {
+		leaveRoom(8410);
+	} else {
+		walkTo(kDoor, 7, false, true);
+		beginRoomAnimation(307, 5, 37);
+	}
 }
 
 void Scene8400::withdraw(uint16 action) {
 	static const byte frames[] = {14, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38};
 	_brianPose = -1;
-	beginRoomAnimation(action, 15, 39, frames, ARRAYSIZE(frames));
+	beginRoomAnimation(action, 15, 39, frames, ARRAYSIZE(frames), true, 60);
 }
 
 void Scene8400::handleAnimationFrameHook() {
@@ -272,11 +283,13 @@ void Scene8400::handleAnimationFrameHook() {
 			_audio.playFootstep(2, _random.getRandomBit(), 40, 1065);
 		}
 	} else if (_roomAction == 439) {
-		const uint gustav = 43 + _actionStep;
-		const uint feodor = _actionStep >= 5 ? 32 + _actionStep - 5 : 20;
-		if (gustav == 53 || gustav == 84 || gustav == 87 || gustav == 94 || gustav == 98 ||
-				feodor == 85 || feodor == 89 || feodor == 96 || feodor == 103 || feodor == 109 || feodor == 122) {
-			_audio.playFootstep(5, _random.getRandomBit(), 75);
+		const uint gustav = _actionStep >= 5 ? 32 + _actionStep - 5 : 20;
+		const uint feodor = 43 + _actionStep;
+		if (gustav == 85 || gustav == 89 || gustav == 96 || gustav == 103 || gustav == 109 || gustav == 122) {
+			_audio.playFootstep(5, _random.getRandomBit(), 75, 1065);
+		}
+		if (feodor == 53 || feodor == 84 || feodor == 87 || feodor == 94 || feodor == 98) {
+			_audio.playFootstep(5, _random.getRandomBit(), 75, 1065);
 		}
 	}
 }
@@ -290,8 +303,12 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		}
 		break;
 	case 302: // Walk back to the path toward Douglasville.
-		walkTo(kTrailEnd, 1, false, true);
-		deferAction(401);
+		if (_skippingExit) {
+			leaveRoom(8350);
+		} else {
+			walkTo(kTrailEnd, 1, false, true);
+			deferAction(401);
+		}
 		break;
 	case 401: // Continue beyond the right edge of the scene.
 		walkTo(kTrail, 1, true);
@@ -338,7 +355,10 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		_finale.trailerDoor = 1;
 		_doorFrame = 2;
 		updateMaps();
-		_facing = 0;
+		walkTo(_position, 0, true);
+		deferAction(406);
+		break;
+	case 406: // Comment after turning, then enter the trailer.
 		say(10, 1);
 		deferAction(307);
 		break;
@@ -362,8 +382,7 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 	case 1403: // Put the brochure in the inventory.
 		if (!_finale.bankBrochureTaken) {
 			_finale.bankBrochureTaken = 1;
-			_inventory.add(14);
-			say(7, 2);
+			pickUp(14, 7, 2);
 		}
 		holdRoomAnimation(405, 14, 42, 22);
 		break;
@@ -410,13 +429,19 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		break;
 	case 430: // Hear something approaching after leaving the trailer.
 		_audio.playMusic(41);
-		_facing = 5;
+		walkTo(_position, 5, true);
+		deferAction(450);
+		break;
+	case 450: // Speak after turning toward the noise.
 		say(20, 1);
 		deferAction(431);
 		break;
-	case 431: // Recognize the sound of the gangsters' car.
-		_facing = 4;
-		_audio.playEffect(66);
+	case 431: // Turn toward the approaching car.
+		walkTo(_position, 4, true);
+		deferAction(451);
+		break;
+	case 451: // Recognize the sound of the gangsters' car.
+		_audio.playEffectAt(66, Common::Point(100, 200));
 		say(20, 2);
 		deferAction(432);
 		break;
@@ -436,6 +461,7 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		panTo(1568, 8, 435);
 		break;
 	case 435: // Identify the two visitors.
+		_carParked = true;
 		say(20, 3);
 		deferAction(436);
 		break;
@@ -450,7 +476,7 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		panTo(552, 4, 438);
 		break;
 	case 438: // Listen to Gustav and Feodor discuss their search.
-		for (uint variation = 4; variation <= 12; ++variation) {
+		for (uint variation = 5; variation <= 12; ++variation) {
 			say(20, variation, false, variation % 2 ? 2 : 1);
 		}
 		deferAction(439);
@@ -458,12 +484,12 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 	case 439: { // Watch both gangsters walk through the trailer door.
 		byte gustav[99], feodor[99];
 		for (uint i = 0; i < ARRAYSIZE(gustav); ++i) {
-			gustav[i] = MIN<uint>(98, 43 + i);
-			feodor[i] = i < 5 ? 20 : MIN<uint>(125, 32 + i - 5);
+			gustav[i] = i < 5 ? 20 : MIN<uint>(125, 32 + i - 5);
+			feodor[i] = MIN<uint>(98, 43 + i);
 		}
 		_gangstersVisible = false;
-		beginRoomAnimation(439, 12, 99, gustav, ARRAYSIZE(gustav));
-		setRoomAnimationOverlay(11, 126, feodor, ARRAYSIZE(feodor));
+		beginRoomAnimation(439, 12, 99, feodor, ARRAYSIZE(feodor));
+		setRoomAnimationOverlay(11, 126, gustav, ARRAYSIZE(gustav));
 		break;
 	}
 	case 1439: // Pan back after the gangsters have gone inside.
@@ -471,7 +497,7 @@ RunawayRoomScene::ActionResult Scene8400::dispatchCustomSceneAction(uint16 actio
 		panTo(1568, 8, 440);
 		break;
 	case 440: // Check that the coast is clear.
-		beginRoomAnimationRange(440, 15, 39, 0, 14);
+		beginRoomAnimationRange(440, 15, 39, 0, 14, true, 60);
 		break;
 	case 1440: // Decide to return to Douglasville for help.
 		_brianPose = 14;

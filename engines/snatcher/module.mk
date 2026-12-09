@@ -6,6 +6,8 @@ MODULE_OBJS := \
 	fantranslations.o \
 	fantranslations_detection.o \
 	graphics.o \
+	input.o \
+	input_scd.o \
 	memory.o \
 	mem_mapping.o \
 	metaengine.o \

@@ -153,7 +153,7 @@ void CmdQueue::m_initAnimations(const uint16 *&data) {
 		return;
 	}
 
-	_vm->gfx()->initAnimations(in, len, false);
+	_vm->gfx()->initAnimations(Common::move(in), len, false);
 	_progress = -1;
 }
 
@@ -204,7 +204,7 @@ void CmdQueue::m_fmMusicStart(const uint16 *&data) {
 }
 
 void CmdQueue::m_displayDialog(const uint16 *&data) {
-	if (_vm->_ui->displayDialog(data[0], data[1], _vm->input().singleFrameControllerFlagsRemapped)) {
+	if (_vm->_ui->displayDialog(data[0], data[1], _state->input.singleFrameControllerFlagsRemapped)) {
 		_progress = -1;
 		data += 2;
 	}
@@ -399,7 +399,8 @@ void CmdQueue::m_unused(const uint16 *&data) {
 }
 
 void CmdQueue::m_shooterSequenceRun(const uint16 *&data) {
-	if (!_vm->_aseq->run(_state->conf.useLightGun))
+	_state->aseq = _vm->_aseq->run(_state->conf.useLightGun, _state->input) ? 1 : 0;
+	if (!_state->aseq)
 		_progress = -1;
 }
 
@@ -456,7 +457,7 @@ void CmdQueue::m_gfxPostLoadProcess(const uint16 *&data) {
 }
 
 void CmdQueue::m_waitForStartButton(const uint16 *&data) {
-	if (_vm->input().singleFrameControllerFlags & 0x80)
+	if (_state->input.singleFrameControllerFlags & 0x80)
 		_progress = -1;
 }
 
@@ -472,8 +473,7 @@ void CmdQueue::m_clearTextInputLine(const uint16 *&data) {
 	_progress = -1;
 }
 
-ScriptEngine::ScriptEngine(CmdQueue *que, UI *ui, ActionSequenceHandler *aseq, MemAccessHandler *mem, ResourcePointer *scd) :
-	_que(que), _ui(ui), _aseq(aseq), _mem(mem), _arrayData(nullptr), _pos1(0), _pos2(0), _result(0), _flagsTable(nullptr) {
+ScriptEngine::ScriptEngine(CmdQueue *que, UI *ui, ActionSequenceHandler *aseq, MemAccessHandler *mem, ResourcePointer *scd) : _que(que), _ui(ui), _aseq(aseq), _mem(mem) {
 	_flagsTable = new uint8[352]();
 	_arrayData = new uint8[256]();
 	makeOpcodeTable(scd);

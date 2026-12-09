@@ -25,6 +25,7 @@
 #include "graphics/surface.h"
 #include "hollywood/runaway/font.h"
 #include "hollywood/runaway/graphics.h"
+#include "hollywood/runaway/strings.h"
 
 namespace Hollywood {
 namespace {
@@ -48,6 +49,68 @@ const byte kGlyphMap[256] = {
 	116, 149, 149, 145, 149, 149, 103, 149, 146, 149, 149, 149, 149, 149, 149, 149,
 	104, 93, 149, 149, 149, 149, 149, 149, 149, 105, 149, 149, 149, 149, 149, 149,
 	92, 81, 149, 149, 149, 149, 149, 149, 149, 149, 117, 149, 149, 149, 149, 149,
+};
+
+// Localized executables assign their additional accented letters to these
+// font slots. The byte values are DOS 852 in Czech, Hungarian and Polish.
+const struct {
+	Common::Language language;
+	byte character;
+	byte glyph;
+} kLocalizedGlyphs[] = {
+	{Common::CS_CZE, 0x84, 149},
+	{Common::CS_CZE, 0x85, 126},
+	{Common::CS_CZE, 0x89, 149},
+	{Common::CS_CZE, 0x8b, 149},
+	{Common::CS_CZE, 0x8e, 149},
+	{Common::CS_CZE, 0x94, 149},
+	{Common::CS_CZE, 0x98, 149},
+	{Common::CS_CZE, 0x99, 149},
+	{Common::CS_CZE, 0x9b, 135},
+	{Common::CS_CZE, 0x9c, 125},
+	{Common::CS_CZE, 0x9f, 119},
+	{Common::CS_CZE, 0xa6, 138},
+	{Common::CS_CZE, 0xa7, 128},
+	{Common::CS_CZE, 0xac, 129},
+	{Common::CS_CZE, 0xb7, 131},
+	{Common::CS_CZE, 0xd2, 130},
+	{Common::CS_CZE, 0xd3, 149},
+	{Common::CS_CZE, 0xd4, 120},
+	{Common::CS_CZE, 0xd5, 132},
+	{Common::CS_CZE, 0xd8, 121},
+	{Common::CS_CZE, 0xde, 136},
+	{Common::CS_CZE, 0xe5, 122},
+	{Common::CS_CZE, 0xe6, 134},
+	{Common::CS_CZE, 0xe7, 124},
+	{Common::CS_CZE, 0xec, 127},
+	{Common::CS_CZE, 0xed, 137},
+	{Common::CS_CZE, 0xfc, 133},
+	{Common::CS_CZE, 0xfd, 123},
+	{Common::HU_HUN, 0x8a, 161},
+	{Common::HU_HUN, 0x8b, 160},
+	{Common::HU_HUN, 0xeb, 163},
+	{Common::HU_HUN, 0xfb, 162},
+	{Common::IT_ITA, 0xb7, 155},
+	{Common::IT_ITA, 0xd4, 156},
+	{Common::IT_ITA, 0xde, 157},
+	{Common::IT_ITA, 0xe3, 158},
+	{Common::IT_ITA, 0xeb, 159},
+	{Common::PL_POL, 0x86, 173},
+	{Common::PL_POL, 0x88, 175},
+	{Common::PL_POL, 0x8d, 170},
+	{Common::PL_POL, 0x8f, 165},
+	{Common::PL_POL, 0x97, 169},
+	{Common::PL_POL, 0x98, 177},
+	{Common::PL_POL, 0x9d, 167},
+	{Common::PL_POL, 0xa4, 164},
+	{Common::PL_POL, 0xa5, 172},
+	{Common::PL_POL, 0xa8, 166},
+	{Common::PL_POL, 0xa9, 174},
+	{Common::PL_POL, 0xab, 178},
+	{Common::PL_POL, 0xbd, 171},
+	{Common::PL_POL, 0xbe, 179},
+	{Common::PL_POL, 0xe3, 168},
+	{Common::PL_POL, 0xe4, 176},
 };
 
 } // End of anonymous namespace
@@ -114,9 +177,10 @@ bool RunawayFont::load(bool menuFont, bool museum, Common::Language language) {
 		}
 	}
 	// French circumflex vowels and ligatures occupy the same slots in the
-	// demo (0x46f1e0) and DVD (0x5a6210). The DVD shares its 181-glyph count
-	// with other languages, so its mapping cannot be selected by size alone.
-	_frenchGlyphs = _glyphs.size() == 156 || (_glyphs.size() == 181 && language == Common::FR_FRA);
+	// demo (0x46f1e0) and DVD (0x5a6210). Italian shares these glyphs. The
+	// 181-glyph fonts also occur in other languages, so size is not sufficient.
+	_frenchGlyphs = _glyphs.size() == 156 || (_glyphs.size() == 181 &&
+		(language == Common::FR_FRA || language == Common::IT_ITA));
 	if (_frenchGlyphs) {
 		for (uint i = 0; i < ARRAYSIZE(_glyphMap); ++i) {
 			if (_glyphMap[i] == 149)
@@ -128,10 +192,14 @@ bool RunawayFont::load(bool menuFont, bool museum, Common::Language language) {
 		_glyphMap[0x93] = 151;
 		_glyphMap[0x96] = 152;
 	}
+	for (uint i = 0; i < ARRAYSIZE(kLocalizedGlyphs); ++i) {
+		if (kLocalizedGlyphs[i].language == language)
+			_glyphMap[kLocalizedGlyphs[i].character] = kLocalizedGlyphs[i].glyph;
+	}
 	char bytes[128];
 	for (uint i = 0; i < 128; ++i)
 		bytes[i] = i + 128;
-	_characters = Common::U32String(bytes, 128, Common::kDos850);
+	_characters = Common::U32String(bytes, 128, RunawayStrings::codePage(language));
 	// Native 0x40ee40 packs adjacent contours, trying up to five pixels
 	// of overlap. Value 17 contributes only to the left glyph's spacing.
 	_kerning.resize(_glyphs.size() * _glyphs.size());
@@ -219,6 +287,59 @@ void RunawayFont::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uin
 			// The native text buffer keeps the brighter of overlapping glyphs.
 			*out = MAX<uint16>(*out, pixel);
 		}
+	}
+}
+
+void RunawayFont::drawMenuString(Graphics::Surface *dst, const Common::U32String &text, int x, int y, int width,
+		uint16 color, Graphics::TextAlign align) const {
+	if (text.empty() || width <= 0 || dst->format.bytesPerPixel != 2)
+		return;
+	const int textWidth = getStringWidth(text);
+	const int left = MAX(0, x), right = MIN<int>(dst->w, x + width);
+	if (left >= right)
+		return;
+	if (align == Graphics::kTextAlignCenter)
+		x += (width - textWidth) / 2;
+	else if (align == Graphics::kTextAlignRight)
+		x += width - textWidth;
+	Common::Array<byte> coverage;
+	coverage.resize((right - left) * getFontHeight());
+	memset(coverage.data(), 255, coverage.size());
+	uint32 previous = 0;
+	for (uint i = 0; i < text.size(); ++i) {
+		const uint32 chr = text[i];
+		x += getKerningOffset(previous, chr);
+		const uint index = glyphIndex(chr);
+		if (index < _glyphs.size()) {
+			const Glyph &glyph = _glyphs[index];
+			for (uint row = 0; row < glyph.height; ++row) {
+				const int dy = y + glyph.top + row;
+				if (dy < 0 || dy >= dst->h)
+					continue;
+				for (uint column = 0; column < glyph.width; ++column) {
+					const int dx = x + column;
+					const byte level = _pixels[glyph.offset + row * glyph.width + column];
+					if (dx < left || dx >= right || level >= 18)
+						continue;
+					byte &covered = coverage[(glyph.top + row) * (right - left) + dx - left];
+					uint16 &pixel = *(uint16 *)dst->getBasePtr(dx, dy);
+					// Native menu text compares glyph coverage, not the background color.
+					if (level == 17) {
+						if (covered == 255) {
+							pixel = (((pixel >> 11) * 2 / 3) << 11) |
+								((((pixel >> 5) & 63) * 2 / 3) << 5) | ((pixel & 31) * 2 / 3);
+							covered = 17;
+						}
+					} else if (covered >= 17 || level > covered) {
+						pixel = ((((color >> 11) * level + 8) / 16) << 11) |
+							(((((color >> 5) & 63) * level + 8) / 16) << 5) | (((color & 31) * level + 8) / 16);
+						covered = level;
+					}
+				}
+			}
+		}
+		x += getCharWidth(chr);
+		previous = chr;
 	}
 }
 

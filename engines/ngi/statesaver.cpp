@@ -28,10 +28,11 @@
 
 #include "ngi/gameloader.h"
 #include "ngi/objects.h"
+#include "ngi/saveext.h"
 
 namespace NGI {
 
-bool GameLoader::writeSavegame(Scene *sc, const char *fname, const Common::String &description) {
+bool GameLoader::writeSavegame(Scene *sc, const char *fname, const Common::String &description, bool isAutosave) {
 	GameVar *v = _gameVar->getSubVarByName("OBJSTATES")->getSubVarByName("SAVEGAME");
 
 	if (!v) {
@@ -126,6 +127,15 @@ bool GameLoader::writeSavegame(Scene *sc, const char *fname, const Common::Strin
 
 	saveFile->write(stream.getData(), stream.size());
 
+	// the XML projects keep the state of their managers in the extension block, before the footer
+	if (g_ngi->usesXMLProject()) {
+		SaveExtension extension;
+
+		extension._gameVersion = g_ngi->_gameVersion;
+		g_ngi->writeSaveSections(extension);
+		extension.write(*saveFile);
+	}
+
 	uint headerPos = saveFile->pos();
 	ExtendedSavegameHeader header2;
 
@@ -138,7 +148,7 @@ bool GameLoader::writeSavegame(Scene *sc, const char *fname, const Common::Strin
 	header2.date = ((curTime.tm_mday & 0xFF) << 24) | (((curTime.tm_mon + 1) & 0xFF) << 16) | ((curTime.tm_year + 1900) & 0xFFFF);
 	header2.time = ((curTime.tm_hour & 0xFF) << 8) | ((curTime.tm_min) & 0xFF);
 
-	header2.playtime = g_nmi->getTotalPlayTime() / 1000;
+	header2.playtime = g_ngi->getTotalPlayTime() / 1000;
 
 	saveFile->write(header2.id, 6);
 	saveFile->writeByte(header2.version);
@@ -151,7 +161,12 @@ bool GameLoader::writeSavegame(Scene *sc, const char *fname, const Common::Strin
 	saveFile->writeByte(desc.size());
 	saveFile->writeString(desc);
 
-	g_nmi->_currentScene->render();
+	// Added in save version 4
+	saveFile->writeByte(isAutosave);
+
+	// the XML projects show the frame presented last (the autosave runs inside the event loop)
+	if (!g_ngi->usesXMLProject())
+		g_ngi->_currentScene->render();
 
 	Graphics::saveThumbnail(*saveFile); // FIXME. Render proper screen
 
@@ -171,10 +186,10 @@ void PicAniInfo::save(MfcArchive &file) {
 
 	file.writeUint32LE(type);
 	file.writeUint16LE(objectId);
-	file.writeUint16LE(field_6);
+	file.writeUint16LE(padding6);
 	file.writeUint32LE(copyId);
 	file.writeUint16LE(sceneId);
-	file.writeUint16LE(field_E);
+	file.writeUint16LE(paddingE);
 	file.writeSint32LE(ox);
 	file.writeSint32LE(oy);
 	file.writeUint32LE(priority);
@@ -187,8 +202,8 @@ void PicAniInfo::save(MfcArchive &file) {
 }
 
 void PicAniInfo::print() {
-	debug("type: %d objectId: %d field_6: %d copyId: %d", type, objectId, field_6, copyId);
-	debug("sceneId: %d field_E: %d ox: %d oy: %d priority: %d", sceneId, field_E, ox, oy, priority);
+	debug("type: %d objectId: %d padding6: %d copyId: %d", type, objectId, padding6, copyId);
+	debug("sceneId: %d paddingE: %d ox: %d oy: %d priority: %d", sceneId, paddingE, ox, oy, priority);
 	debug("staticsId: %d movementId: %d curFrame: %d flags: %x objectFlags: %d targetFrame: %d",
 			staticsId, movementId, curFrame, flags, objectFlags, targetFrame);
 }

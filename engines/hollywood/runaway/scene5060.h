@@ -36,6 +36,7 @@ private:
 	bool applyCustomBackgroundPatches() override;
 	void applyCustomHotspotState() override;
 	float actorHeight() const override;
+	bool canWalkDuringSpeech() const override { return _roomAction == 459 && speaker() == 2; }
 	ActionResult dispatchCustomSceneAction(uint16 action) override;
 	void runCustomEntrySequence() override;
 	Common::U32String hotspotName(byte id) const override;
@@ -48,7 +49,9 @@ private:
 	void playLulaFootstep(uint frame);
 
 	RunawayAnimation _ambientAnimations[4];
-	RunawayAnimation _mariolaAnimation, _lulaAnimation;
+	RunawayAnimation _mariolaAnimation, _lulaAnimation, _basketball;
+	Common::Array<byte> _foregroundTree;
+	bool _darkGlasses = false;
 };
 
 } // End of namespace Runaway

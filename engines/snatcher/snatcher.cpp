@@ -22,6 +22,7 @@
 #include "snatcher/action.h"
 #include "snatcher/fantranslations.h"
 #include "snatcher/graphics.h"
+#include "snatcher/input.h"
 #include "snatcher/memory.h"
 #include "snatcher/mem_mapping.h"
 #include "snatcher/resource.h"
@@ -35,10 +36,9 @@
 #include "snatcher/util.h"
 #include "common/config-manager.h"
 #include "common/endian.h"
-#include "common/events.h"
 #include "common/list.h"
+#include "common/str.h"
 #include "common/system.h"
-#include "graphics/cursorman.h"
 #include "graphics/pixelformat.h"
 #include "engines/util.h"
 
@@ -51,9 +51,7 @@
 
 namespace Snatcher {
 
-SnatcherEngine::SnatcherEngine(OSystem *system, GameDescription &dsc) : Engine(system), _game(dsc), _fio(nullptr), _module(nullptr), _scd(nullptr), _gfx(nullptr), _snd(nullptr), _input(),
-	_scriptEngine(nullptr), _cmdQueue(nullptr), _aseq(nullptr), _lastKeys(0), _releaseKeys(0), _keyRepeat(false), _enableLightGun(false), _ui(nullptr), _gfxInfo(), _saveMan(nullptr), _reset(0),
-		_updateGameSettings(false), _memHandler(nullptr), _translator(nullptr), _frameLen((100000 << 14) / (6000000 / 1001)), _realLightGunPos() {
+SnatcherEngine::SnatcherEngine(OSystem *system, GameDescription &dsc) : Engine(system), _game(dsc), _gfxInfo() {
 	assert(system);
 	MemMapping::initMapping(_game.usePALTiming ? 1 : 0);
 }
@@ -71,6 +69,7 @@ SnatcherEngine::~SnatcherEngine() {
 	delete _snd;
 	delete _ui;
 	delete _translator;
+	delete _input;
 }
 
 Common::Error SnatcherEngine::run() {
@@ -84,6 +83,9 @@ Common::Error SnatcherEngine::run() {
 		return Common::Error(Common::kUnsupportedColorMode);
 
 	if (!initSaveLoad())
+		return Common::Error(Common::kUnknownError);
+
+	if (!initUserInterface(_game.platform))
 		return Common::Error(Common::kUnknownError);
 
 	if (!initScriptEngine())
@@ -151,7 +153,6 @@ bool SnatcherEngine::initGfx(Common::Platform platform, bool use8BitColorMode) {
 		initGraphics(_gfx->realScreenWidth(), _gfx->realScreenHeight(), &pxf);
 		assert(_scd);
 		_gfx->setTextFont(_scd->makePtr(MemMapping::MEM_RAWDATA_04)(), 816, _scd->makePtr(MemMapping::MEM_RAWDATA_05)(), 102);
-		_gfx->createMouseCursor();
 		return true;
 	}
 
@@ -164,7 +165,7 @@ bool SnatcherEngine::initSaveLoad() {
 }
 
 bool SnatcherEngine::initSound(Audio::Mixer *mixer, Common::Platform platform, int soundOptions) {
-	assert(_mixer);
+	assert(mixer);
 	assert(_fio);
 
 	_snd = new SoundEngine(_fio, platform, soundOptions);
@@ -176,7 +177,7 @@ bool SnatcherEngine::initSound(Audio::Mixer *mixer, Common::Platform platform, i
 	return true;
 }
 
-bool SnatcherEngine::initScriptEngine() {
+bool SnatcherEngine::initUserInterface(Common::Platform platform) {
 	_cmdQueue = new CmdQueue(this);
 	if (!_cmdQueue)
 		return false;
@@ -187,6 +188,14 @@ bool SnatcherEngine::initScriptEngine() {
 	if (!_ui)
 		return false;
 
+	_input = InputHandler::create(platform, _eventMan, _gfx, _ui);
+	if (!_input)
+		return false;
+
+	return true;
+}
+
+bool SnatcherEngine::initScriptEngine() {
 	_aseq = new ActionSequenceHandler(this, _scd, _game.usePALTiming);
 	if (!_aseq)
 		return false;
@@ -208,9 +217,9 @@ void SnatcherEngine::reset() {
 	_snd->cdaStop();
 }
 
-void SnatcherEngine::playBootLogoAnimation(const GameState &state) {
+void SnatcherEngine::playBootLogoAnimation(GameState &state) {
 	if (!_reset && ConfMan.hasKey("save_slot"))
-		return; // Skip logo animation when loading a savegame from the launcher
+		return; // Skip logo animation if loading a savegame from the launcher
 
 	uint32 frameTimer = 0;
 	int curSeqState = 0;
@@ -226,7 +235,7 @@ void SnatcherEngine::playBootLogoAnimation(const GameState &state) {
 			_snd->fmSendCommand(63, -1);
 		curSeqState = nextState;
 
-		checkEvents(state);
+		_input->update(state);
 		_snd->update();
 		delayUntil(nextFrame);
 	}
@@ -262,7 +271,7 @@ bool SnatcherEngine::start() {
 		_gfx->setVar(3, 0);
 		_gfx->setVar(10, 0);
 		countTo5 += runspeed;
-		int numLoops = (countTo5 == 5) ? 2 : 1;
+		int numLoops = /* (countTo5 == 5) ? 2 :*/ 1;
 
 		for (int i = 0; i < numLoops; ++i) {
 			_ui->moveFlashLight();
@@ -281,7 +290,8 @@ bool SnatcherEngine::start() {
 
 			_gfx->updateText();
 
-			if (numLoops == 2) {
+			// Currently dead code. But I keep it here for a while, until I know for sure it is not needed.
+			/* if (numLoops == 2) {
 				if (_gfx->busy(1)) {
 					--countTo5;
 					numLoops = 1;
@@ -289,12 +299,12 @@ bool SnatcherEngine::start() {
 					countTo5 = 0;
 					_gfx->setVar(10, 1);
 				}
-			}
+			}*/
 		}
 
 		_saveMan->enableSaving(state.phase == 2 && state.modPhaseTop == 5);
 
-		checkEvents(state);
+		_input->update(state);
 
 		_saveMan->handleSaveLoad(state);
 
@@ -328,116 +338,6 @@ void SnatcherEngine::delayUntil(uint32 end) {
 	_gfxInfo.dropFrames = cur > end ? ((cur - end) << 14) / _frameLen : 0;
 	if (cur < end)
 		_system->delayMillis(end - cur);
-}
-
-struct InputEvent {
-	Common::EventType pressType;
-	Common::EventType releaseType;
-	Common::KeyCode kc;
-	uint16 kFlag;
-	uint16 internalEvent;
-	bool updateCoords;
-};
-
-static const InputEvent _defaultKeyEvents[] = {
-	// Arrow buttons
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_UP, 0x00, 0x01, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP8, 0x00, 0x01, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_DOWN, 0x00, 0x02, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP2, 0x00, 0x02, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_LEFT, 0x00, 0x04, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP4, 0x00, 0x04, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_RIGHT, 0x00, 0x08, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP6, 0x00, 0x08, false},
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP7, 0x00, 0x05, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP9, 0x00, 0x09, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP3, 0x00, 0x0A, false },
-	{ Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_KP1, 0x00, 0x06, false },
-	{ Common::EVENT_WHEELUP, Common::EVENT_INVALID, Common::KEYCODE_INVALID, 0x00, 0x01, false },
-	{ Common::EVENT_WHEELDOWN, Common::EVENT_INVALID, Common::KEYCODE_INVALID, 0x00, 0x02, false },
-
-	// A, B, C buttons
-	{Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_a, 0x00, 0x10, false},
-	{Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_b, 0x00, 0x20, false},
-	{Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_c, 0x00, 0x40, false},
-
-	{ Common::EVENT_MBUTTONDOWN, Common::EVENT_MBUTTONUP, Common::KEYCODE_INVALID, 0x00, 0x20, false },
-
-	// Start button
-	{Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_RETURN, 0x00, 0x80, false},
-	{Common::EVENT_KEYDOWN, Common::EVENT_KEYUP, Common::KEYCODE_SPACE, 0x00, 0x80, false},
-
-	// Lightgun
-	{ Common::EVENT_LBUTTONDOWN, Common::EVENT_LBUTTONUP, Common::KEYCODE_INVALID, 0x00, 0x100, true },
-
-	// Lightgun Start button
-	{ Common::EVENT_RBUTTONDOWN, Common::EVENT_RBUTTONUP, Common::KEYCODE_INVALID, 0x00, 0x200, false },
-};
-
-static const uint8 _scdKeyConfigs[6][3] = {
-	{ 6, 4, 5 }, { 6, 5, 4 },
-	{ 4, 6, 5 }, { 4, 5, 6 },
-	{ 5, 4, 6 }, { 5, 6, 4 }
-};
-
-void SnatcherEngine::checkEvents(const GameState &state) {
-	Common::Event evt;
-	_lastKeys &= ~_releaseKeys;
-	_releaseKeys = 0;
-	_input.singleFrameControllerFlags = _input.singleFrameControllerFlagsRemapped = 0;
-
-	while (_eventMan->pollEvent(evt)) {
-		for (const InputEvent &k : _defaultKeyEvents) {
-			if (evt.type == k.pressType && (k.kc == Common::KEYCODE_INVALID || evt.kbd.keycode == k.kc) && (k.kFlag == 0 || (evt.kbd.flags & k.kFlag))) {
-				if (k.kc != Common::KEYCODE_INVALID && k.releaseType != Common::EVENT_INVALID) {
-					_input.sustainedControllerFlags |= k.internalEvent;
-					// The A, B and C buttons can be reconfigured in the main menu. This applies the setting.
-					for (int f = 0; f < 3; ++f) {
-						if (k.internalEvent & ((1 << f) << 4))
-							_input.sustainedControllerFlagsRemapped |= (1 << _scdKeyConfigs[state.conf.controllerSetup][f]);
-					}
-					_input.sustainedControllerFlagsRemapped |= (k.internalEvent & ~0x70);
-				}
-
-				if (!(_lastKeys & k.internalEvent)) {
-					_input.singleFrameControllerFlags |= k.internalEvent;
-					// The A, B and C buttons can be reconfigured in the main menu. This applies the setting.
-					for (int f = 0; f < 3; ++f) {
-						if (k.internalEvent & ((1 << f) << 4))
-							_input.singleFrameControllerFlagsRemapped |= (1 << _scdKeyConfigs[state.conf.controllerSetup][f]);
-					}
-					_input.singleFrameControllerFlagsRemapped |= (k.internalEvent & ~0x70);
-					_lastKeys |= k.internalEvent;
-					if (_keyRepeat || k.releaseType == Common::EVENT_INVALID)
-						_releaseKeys |= k.internalEvent;
-					if (k.updateCoords) {
-						_realLightGunPos = evt.mouse;
-						// Revert aspect ratio correction, if necessary.
-						_realLightGunPos.x = (_realLightGunPos.x * _gfx->screenWidth()) / _gfx->realScreenWidth();
-						_realLightGunPos.y = (_realLightGunPos.y * _gfx->screenHeight()) / _gfx->realScreenHeight();
-						// The lightgun coordinates are supposed to be based on a 256 x 256 system, with 128 being
-						// the screen center. I solve this by always adding the diff to the y-bias.
-						_input.lightGunPos.x = CLIP<int>(_realLightGunPos.x - state.conf.lightGunBias.x, 0, 255);
-						_input.lightGunPos.y = CLIP<int>(_realLightGunPos.y - state.conf.lightGunBias.y, 0, 255);
-					}
-				}
-
-			} else if ((evt.type == k.releaseType) && (k.kc == Common::KEYCODE_INVALID || evt.kbd.keycode == k.kc) && (k.kFlag == 0 || (evt.kbd.flags & k.kFlag))) {
-				_lastKeys &= ~k.internalEvent;
-				if (k.kc != Common::KEYCODE_INVALID && k.releaseType != Common::EVENT_INVALID) {
-					_input.sustainedControllerFlags &= ~k.internalEvent;
-					for (int f = 0; f < 3; ++f) {
-						if (k.internalEvent & ((1 << f) << 4))
-							_input.sustainedControllerFlagsRemapped &= ~(1 << _scdKeyConfigs[state.conf.controllerSetup][f]);
-					}
-					_input.sustainedControllerFlagsRemapped &= ~(k.internalEvent & ~0x70);
-				}
-			}
-		}
-	}
-
-	if (_enableLightGun && _input.singleFrameControllerFlags & 0x100)
-		_gfx->setVar(7, _gfx->getVar(7) | 4);
 }
 
 void SnatcherEngine::updateMainState(GameState &state) {
@@ -527,7 +427,7 @@ void SnatcherEngine::updateMainState(GameState &state) {
 			state.updateFlags &= ~0x40;
 		} else if (state.updateFlags & 0x20) {
 			_gfx->setVar(11, 0xFF);
-			if (!_ui->drawVerbs() || !_ui->verbsTabInputPrompt(_input)) {
+			if (!_ui->drawVerbs() || !_ui->verbsTabInputPrompt(state.input)) {
 				state.updateFlags |= 0x80;
 			} else {
 				_scriptEngine->processInput();
@@ -808,7 +708,7 @@ bool SnatcherEngine::canLoadGameStateCurrently(Common::U32String*) {
 bool SnatcherEngine::canSaveGameStateCurrently(Common::U32String *msg) {
 	static const char txt[] = "Saving not possible right now.\nFor now, saving is mostly limited to situations where the original interpreter would allow it.";
 	if (msg != nullptr)
-		*msg = Common::U32String(txt, strnlen(txt, ARRAYSIZE(txt)));
+		*msg = Common::U32String(txt, Common::strnlen(txt, ARRAYSIZE(txt)));
 	return _saveMan->canSaveHere() && _ui->canSaveHere() && _aseq->canSaveHere();
 }
 
@@ -823,17 +723,16 @@ Common::Error SnatcherEngine::saveGameState(int slot, const Common::String &desc
 }
 
 void SnatcherEngine::calibrateLightGun(GameState &state) {
-	state.conf.lightGunBias.x = _realLightGunPos.x - (_gfx->screenWidth() / 2);
-	state.conf.lightGunBias.y = _realLightGunPos.y - (_gfx->screenHeight() / 2);
+	state.conf.lightGunBias.x = _input->getLightGunLastRealPos().x - (_gfx->screenWidth() / 2);
+	state.conf.lightGunBias.y = _input->getLightGunLastRealPos().y - (_gfx->screenHeight() / 2);
 	// The lightgun coordinates are supposed to be based on a 256 x 256 system, with 128 being
 	// the screen center. I just add the diff to the y-bias...
 	state.conf.lightGunBias.y -= ((256 - _gfx->screenHeight()) / 2);
 }
 
-void SnatcherEngine::allowLightGunInput(bool enable) {
-	_enableLightGun = enable;
-	_gfx->createMouseCursor();
-	CursorMan.showMouse(enable);
+void SnatcherEngine::enableLightGun(bool enable) {
+	_input->enableLightGun(enable);
+	_lightGunEnabled = enable;
 }
 
 } // End of namespace Snatcher

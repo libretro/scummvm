@@ -23,6 +23,7 @@
 #define HOLLYWOOD_RUNAWAY_SEQUENCE_H
 
 #include "common/random.h"
+#include "common/str-enc.h"
 #include "engines/engine.h"
 #include "hollywood/resource.h"
 #include "hollywood/runaway/audio.h"
@@ -67,8 +68,8 @@ public:
 		byte speechColor;
 		const char *file = nullptr; // Optional filename for kOpen or kImage.
 	};
-	explicit RunawaySequence(RunawayAudio &audio, RunawaySpeech::LipSync lipSync = RunawaySpeech::kRecordedLipSync) :
-		_audio(audio), _random("runawaySequence"), _speech(audio, _random, lipSync) {}
+	RunawaySequence(RunawayAudio &audio, Common::CodePage codePage, RunawaySpeech::LipSync lipSync = RunawaySpeech::kRecordedLipSync) :
+		_audio(audio), _codePage(codePage), _random("runawaySequence"), _speech(audio, _random, lipSync) {}
 	void start(const Command *commands, const SceneTextStore &text, uint32 now, char chapter = 'B', bool keepEffects = false);
 	void setBackground(const Graphics::ManagedSurface &background, const Common::Rect &destination);
 	void update(uint32 now);
@@ -80,6 +81,7 @@ public:
 	const Common::U32String &subtitle() const { return _speech.subtitle(); }
 	byte subtitleColor() const { return _speech.subtitleColor(); }
 	byte speechFrame() const { return _speech.frame(_now); }
+	uint movieFrame() const { return _movieFrame; }
 
 private:
 	void advance();
@@ -90,6 +92,7 @@ private:
 	void prefetch();
 
 	RunawayAudio &_audio;
+	Common::CodePage _codePage;
 	Common::RandomSource _random;
 	RunawaySpeech _speech;
 	RunawayVideo _video, _stills;
@@ -103,6 +106,7 @@ private:
 	const Command *_commands = nullptr;
 	uint _index = 0;
 	uint _movie = 0;
+	uint _movieFrame = 0;
 	uint32 _now = 0, _started = 0;
 	uint32 _repeatAt = 0;
 	bool _entered = false, _showPortrait = false, _silentPortrait = false;

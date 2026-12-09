@@ -32,6 +32,7 @@ public:
 	Scene5050(RunawayAudio &audio, RunawayInventory &inventory, const RunawayStrings &strings, RunawayGameType game);
 
 private:
+	bool usesAlternateActor() const override { return false; }
 	const char *actionCaptionVariant(byte id, bool look, byte item) const override;
 	bool loadCustomResources() override;
 	bool applyCustomBackgroundPatches() override;
@@ -39,9 +40,13 @@ private:
 	float actorHeight() const override;
 	ActionResult dispatchCustomSceneAction(uint16 action) override;
 	void runCustomEntrySequence() override;
+	void finishCustomFilm() override;
+	void handleAnimationFrameHook() override;
 	Common::U32String hotspotName(byte id) const override;
 	int8 customizeSceneActionApproach(byte id, bool use, byte item, int8 approach) const override;
 	void drawCustomForegroundComposite(Graphics::ManagedSurface &viewport) override;
+
+	RunawayAnimation _loadedGun;
 };
 
 } // End of namespace Runaway

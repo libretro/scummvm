@@ -28,12 +28,12 @@ namespace {
 
 const RunawayHotspot kHotspots[] = {
 	{0, 0, 0, {0, 0}, {0, 0}, {0, 0}},
-	{1123, 416, 3, {302, 301}, {0, 3}, {1123, 416}, 6}, // 1: Path.
+	{1123, 416, 3, {302, 301}, {0, 3}, {1123, 416}, 6, false, false, true}, // 1: Path.
 	{456, 405, 7, {0, 303}, {0, 1}, {0, 0}, 0, false, true}, // 2: Walk towards the cabin (native verb 0).
 	{573, 400, 7, {304, 305}, {0, 0}, {533, 379}}, // 3: Rocking Chair.
 	{644, 397, 1, {310, 311}, {0, 0}, {677, 372}}, // 4: Tires.
 	{456, 405, 7, {306, 307}, {0, 0}, {428, 336}}, // 5: Door.
-	{618, 386, 0, {308, 309}, {1, 1}, {623, 383}, 5}, // 6: Trap Door.
+	{618, 386, 0, {308, 309}, {1, 1}, {623, 383}, 5, false, false, true}, // 6: Trap Door.
 	{605, 399, 7, {312, 313}, {1, 1}, {576, 384}}, // 7: Bucket.
 };
 
@@ -116,7 +116,11 @@ void Scene5020::applyCustomHotspotState() {
 }
 
 float Scene5020::actorHeight() const {
-	return _position.y * -0.140845075f + 264.225342f;
+	// Native 0x473320 scales along X, with extra depth beside the trap door.
+	float height = _position.x * -0.140845075f + 264.225342f;
+	if (walkZone() == 3)
+		height -= (398 - _position.y) * 2;
+	return height;
 }
 
 void Scene5020::setupActorDepth(RunawayActor::RenderParams &params) const {
@@ -133,13 +137,21 @@ RunawayRoomScene::ActionResult Scene5020::dispatchCustomSceneAction(uint16 actio
 		if (!_desert.hatchSeen) {
 			_desert.hatchSeen = 1;
 			say(8);
+		} else if (_skippingExit) {
+			leaveDesertRoom(5031);
+			break;
 		}
+		beginRoomAnimation(309, 11, 39, nullptr, 0, true, 60);
+		_actionFrames.insert_at(0, 0);
+		// The original repeats frame 29 in place of frame 28.
+		_actionFrames[29] = 29;
+		break;
+	case 1309: // Finish descending before changing to the cabin interior.
 		leaveDesertRoom(5031);
 		break;
 	case 313: // Take the bucket.
 		_desert.bucketTaken = 1;
-		_inventory.add(25);
-		say(12);
+		pickUp(25, 12);
 		return kBackgroundChanged;
 	case 400: // Check that everyone is in position for the rescue.
 		say(50);
@@ -203,7 +215,13 @@ void Scene5020::startRescueFilm() {
 		// The explosion draws the guards outside.
 		{S::kEffect, 78, 100}, {S::kPlay, 346, 374}, {S::kSpeech, 50, 12, 0, 0, 22},
 		{S::kPlay, 375, 430}, {S::kWaitSpeech}, {S::kStill, 430},
-		{S::kTalk, 50, 13, 7, 0, 27}, {S::kTalk, 50, 14, 9, 0, 22},
+		{S::kTalk, 50, 13, 7, 0, 27}, {S::kTalk, 50, 14, 9, 0, 22}
+	};
+	if (_restoredContent) {
+		_filmCommands.push_back(S::Command(S::kTalk, 50, 15, 7, 0, 27));
+		_filmCommands.push_back(S::Command(S::kTalk, 50, 16, 9, 0, 22));
+	}
+	const S::Command escape[] = {
 		// Gina escapes while Lula covers the retreat.
 		{S::kEffect, 79, 100}, {S::kPlay, 454, 499}, {S::kSpeech, 50, 17, 17, 0, 27}, {S::kSpeech, 50, 18, 19, 0, 22},
 		{S::kPlay, 500, 699}, {S::kSpeech, 50, 20, 0, 0, 22}, {S::kPlay, 700, 1173},
@@ -212,6 +230,9 @@ void Scene5020::startRescueFilm() {
 		{S::kSpeech, 50, 23, 23, 0, 28}, {S::kSpeech, 50, 24, 24, 0, 11}, {S::kSpeech, 50, 31}, {S::kPlay, 1380, 1524}, {S::kWaitSpeech},
 		{S::kTalk, 50, 32, 0, 0, 25}, {S::kTalk, 50, 33}, {S::kTalk, 50, 34, 0, 0, 25}, {S::kWaitEffect, 5000}, {S::kEnd}
 	};
+	for (uint i = 0; i < ARRAYSIZE(escape); ++i) {
+		_filmCommands.push_back(escape[i]);
+	}
 	if (Common::File::exists("DATAVC00.000")) {
 		// GOG removes the CD portrait frames and keeps three separate stills
 		// inside the movie. The remaining action retains its original timing.

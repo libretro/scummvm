@@ -62,11 +62,24 @@ const char *const kTextKeys[] = {
 	"interface.bottleWithGasoline", "interface.filledMeasuringTube", "interface.polishedStone",
 	"interface.stoneOfLight", "interface.makeshiftMortar", "interface.steamOutletLever",
 	"interface.pressureWheel", "interface.makeshiftMiningTool", "interface.hotScalpel",
-	"interface.openPods", "interface.putPlanIntoAction", "interface.goTo"
+	"interface.openPods", "interface.putPlanIntoAction", "interface.goTo",
+	"interface.videoDefinition", "interface.high", "interface.low",
+	"teaser.brianReturns", "teaser.comingSoon"
 };
 static_assert(ARRAYSIZE(kTextKeys) == RunawayStrings::kTextCount, "Runaway text keys must match TextId");
 
 } // End of anonymous namespace
+
+Common::CodePage RunawayStrings::codePage(Common::Language language) {
+	switch (language) {
+	case Common::CS_CZE:
+	case Common::HU_HUN:
+	case Common::PL_POL:
+		return Common::kDos852;
+	default:
+		return Common::kDos850;
+	}
+}
 
 bool RunawayStrings::load() {
 	_text.clear();
@@ -76,6 +89,9 @@ bool RunawayStrings::load() {
 	}
 	const char *language = nullptr;
 	switch (_language) {
+	case Common::CS_CZE:
+		language = "cs";
+		break;
 	case Common::DE_DEU:
 		language = "de";
 		break;
@@ -84,6 +100,15 @@ bool RunawayStrings::load() {
 		break;
 	case Common::ES_ESP:
 		language = "es";
+		break;
+	case Common::HU_HUN:
+		language = "hu";
+		break;
+	case Common::IT_ITA:
+		language = "it";
+		break;
+	case Common::PL_POL:
+		language = "pl";
 		break;
 	default:
 		break;
@@ -133,6 +158,20 @@ Common::U32String RunawayStrings::lookup(const Common::String &key) const {
 Common::U32String RunawayStrings::text(TextId id) const {
 	assert(id < kTextCount);
 	return lookup(kTextKeys[id]);
+}
+
+Common::U32String RunawayStrings::menuText(TextId id, bool fullGame) const {
+	assert(id < kTextCount);
+	if (fullGame) {
+		const Common::U32String label = lookup(Common::String("menu.") + (kTextKeys[id] + 10));
+		if (!label.empty())
+			return label;
+	}
+	return text(id);
+}
+
+Common::U32String RunawayStrings::menuHelp(const char *control) const {
+	return lookup(Common::String("menu.help.") + control);
 }
 
 Common::U32String RunawayStrings::itemName(byte chapter, byte item) const {
